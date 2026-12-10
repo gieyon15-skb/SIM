@@ -139,8 +139,39 @@ if ($PgBin) {
   Set-Content -Path $SuperFile -Value $SuperPass -NoNewline
   # Only Administrators and SYSTEM may read the saved admin password.
   icacls $SuperFile /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
-  $wingetOk = Winget-Install 'PostgreSQL.PostgreSQL.16' @('--override',
-    "--mode unattended --unattendedmodeui none --superpassword $SuperPass --serverport 5432 --disable-components stackbuilder")
+  $pgArgs = "--mode unattended --unattendedmodeui none --superpassword $SuperPass --serverport 5432 --disable-components stackbuilder"
+  # The 390 MB download sometimes gets cut off by the server, so try winget twice...
+  $wingetOk = $false
+  for ($try = 1; $try -le 2 -and -not (Find-PgBin); $try++) {
+    if ($try -gt 1) { Write-Host '    Download failed, trying again...' -ForegroundColor Yellow }
+    $wingetOk = Winget-Install 'PostgreSQL.PostgreSQL.16' @('--override', $pgArgs)
+  }
+  # ...then fall back to downloading it ourselves with BITS, which resumes after drops.
+  if (-not (Find-PgBin)) {
+    Write-Host '    Downloading PostgreSQL directly instead (resumes if the connection drops)...' -ForegroundColor Yellow
+    $url = (winget show --id PostgreSQL.PostgreSQL.16 --exact --source winget |
+            Select-String 'Installer Url:\s*(\S+)' | Select-Object -First 1).Matches.Groups[1].Value
+    if (-not $url) { $url = 'https://get.enterprisedb.com/postgresql/postgresql-16.16-3-windows-x64.exe' }
+    $exe = Join-Path $env:TEMP 'postgresql-setup.exe'
+    $got = $false
+    for ($try = 1; $try -le 5 -and -not $got; $try++) {
+      try {
+        Start-BitsTransfer -Source $url -Destination $exe -DisplayName 'PostgreSQL download' -ErrorAction Stop
+        $got = $true
+      } catch {
+        Write-Host "    Download attempt $try failed: $($_.Exception.Message)" -ForegroundColor Yellow
+        Start-Sleep -Seconds (10 * $try)
+      }
+    }
+    if (-not $got) {
+      Remove-Item $SuperFile -Force -ErrorAction SilentlyContinue
+      Fail "Could not download PostgreSQL from $url. Check the internet connection and run setup again later."
+    }
+    Write-Host '    Installing PostgreSQL. This takes a few minutes with no new output; please wait.' -ForegroundColor Yellow
+    $p = Start-Process -FilePath $exe -ArgumentList $pgArgs -Wait -PassThru
+    Write-Host "    PostgreSQL installer finished (code $($p.ExitCode))."
+    $wingetOk = $true
+  }
   # Judge by the result, not winget's code: the PostgreSQL installer's codes are unreliable.
   $PgBin = Find-PgBin
   $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1
