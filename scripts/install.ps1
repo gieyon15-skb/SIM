@@ -220,6 +220,12 @@ Step 'Setting up the app database'
 $EnvFile = Join-Path $InstallDir '.env'
 if (Test-Path $EnvFile) {
   Ok '.env already exists, keeping it'
+  $url = (Get-Content $EnvFile | Where-Object { $_ -match '^DATABASE_URL=' }) -replace '^DATABASE_URL=', ''
+  if ($url -and $url -notmatch ":$PgPort/") {
+    $shown = $url -replace ':[^:@/]*@', ':***@'   # hide the password
+    Write-Host "    Note: the app still uses an older PostgreSQL ($shown)." -ForegroundColor Yellow
+    Write-Host "    To switch to the built-in one, delete $EnvFile and run setup again (data in the old one is not moved)." -ForegroundColor Yellow
+  }
 } else {
   $AppPass = New-Password
   $env:SUPER_URL = "postgres://postgres:$SuperPass@localhost:$PgPort/postgres"
