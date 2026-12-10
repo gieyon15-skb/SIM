@@ -1,0 +1,58 @@
+# Parts Inventory - update to the latest version from GitHub.
+# Double-click Update.bat in the app folder (it asks for Administrator).
+$ErrorActionPreference = 'Stop'
+$InstallDir = Split-Path -Parent $PSScriptRoot
+$TaskName = 'Parts Inventory'
+$Branch = (git -C $InstallDir rev-parse --abbrev-ref HEAD).Trim()
+
+function Start-App {
+  Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+}
+
+Write-Host '==> Stopping the app' -ForegroundColor Cyan
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+$server = Join-Path $InstallDir 'src\server.js'
+Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
+  Where-Object { $_.CommandLine -like "*$server*" } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+try {
+  Write-Host "==> Taking a backup first" -ForegroundColor Cyan
+  & (Join-Path $PSScriptRoot 'backup.ps1')
+
+  Write-Host "==> Downloading the latest version ($Branch)" -ForegroundColor Cyan
+  $before = (git -C $InstallDir rev-parse HEAD).Trim()
+  git -C $InstallDir pull --ff-only origin $Branch
+  if ($LASTEXITCODE -ne 0) { throw 'git pull failed. Did someone edit files in the app folder?' }
+  $after = (git -C $InstallDir rev-parse HEAD).Trim()
+
+  if ($before -eq $after) {
+    Write-Host '    Already up to date.' -ForegroundColor Green
+  } else {
+    git -C $InstallDir log --oneline "$before..$after"
+    Write-Host '==> Installing packages' -ForegroundColor Cyan
+    Push-Location $InstallDir
+    npm ci --omit=dev --no-audit --no-fund
+    $code = $LASTEXITCODE
+    Pop-Location
+    if ($code -ne 0) { throw 'npm ci failed.' }
+  }
+} catch {
+  Write-Host "`nUPDATE FAILED: $_" -ForegroundColor Red
+  Write-Host 'Starting the app again on the version it had.' -ForegroundColor Yellow
+  Start-App
+  throw
+}
+
+Write-Host '==> Starting the app' -ForegroundColor Cyan
+Start-App
+$port = 3000
+$envLine = Get-Content (Join-Path $InstallDir '.env') | Where-Object { $_ -match '^PORT=' }
+if ($envLine) { $port = [int]($envLine -replace '^PORT=', '') }
+for ($i = 0; $i -lt 40; $i++) {
+  Start-Sleep -Seconds 1
+  try { Invoke-RestMethod "http://localhost:$port/api/health" -TimeoutSec 2 | Out-Null
+        Write-Host "`nUpdate done. The app is running." -ForegroundColor Green; exit 0 } catch {}
+}
+Write-Host "`nThe app did not come back. Look at $InstallDir\logs\server.log" -ForegroundColor Red
+exit 1

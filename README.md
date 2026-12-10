@@ -18,96 +18,44 @@ Built with Node.js, Express and PostgreSQL. No build step: what is in the reposi
 
 ---
 
-## Set up the main PC (Windows)
+## Set up a PC (Windows 10 or 11)
 
-Do this once on the PC that will host the app.
+The same steps work for a test laptop and for the main PC. It takes about 10 minutes, mostly downloads.
 
-### 1. Install the software
+1. Click **Start**, type `PowerShell`, right-click **Windows PowerShell** and choose **Run as administrator**.
+2. Paste this line and press Enter:
 
-1. **Node.js 22 LTS** from https://nodejs.org (the Windows installer, default options).
-2. **PostgreSQL 16 or newer** from https://www.postgresql.org/download/windows/ (the EDB installer). Remember the password you set for the `postgres` user. Untick Stack Builder at the end; it is not needed.
-3. **Git** from https://git-scm.com/download/win (default options).
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/gieyon15-skb/SIM/main/scripts/install.ps1)))
+   ```
 
-### 2. Create the database
+3. Wait for **All done**. The app opens in the browser, and the window shows the address the other PCs and phones should use, such as `http://192.168.1.20:3000`.
 
-Open **SQL Shell (psql)** from the Start menu, press Enter through the prompts, type the `postgres` password, then run (pick your own password instead of `CHANGE_ME`):
+What the setup does, so nothing is a surprise:
 
-```sql
-CREATE ROLE sim LOGIN PASSWORD 'CHANGE_ME';
-CREATE DATABASE sim OWNER sim;
-\q
-```
+- Installs **Git**, **Node.js** and **PostgreSQL** with `winget` if they are missing. A fresh PostgreSQL gets a random admin password, saved in `C:\SIM\.postgres-admin-password` (readable by Administrators only).
+- Downloads the app to `C:\SIM`, creates the `sim` database with its own random password (in `C:\SIM\.env`), and creates the shelves A1 to D3.
+- Opens port 3000 in Windows Firewall for Private networks.
+- Adds two scheduled tasks: **Parts Inventory** starts the app when Windows starts, even before anyone signs in, and it keeps retrying until the database is ready; **Parts Inventory Backup** saves the database every night at 11 PM into `C:\SIM\backups`, keeping the last 30.
+- Turns off sleep while the PC is plugged in.
 
-### 3. Get the app
+Running it again is safe: it skips what is done and repairs what is missing. If PostgreSQL was already on the PC before, it asks for that PostgreSQL's `postgres` password once.
 
-Open **Command Prompt** and run:
+If something fails, the window says which step stopped. The app's own log is `C:\SIM\logs\server.log`.
 
-```bat
-cd C:\
-git clone https://github.com/gieyon15-skb/SIM.git
-cd SIM
-npm ci --omit=dev
-copy .env.example .env
-notepad .env
-```
+Tips for the main PC:
 
-In Notepad, put the password from step 2 into `DATABASE_URL`, then save.
+- Set the shop Wi-Fi or network to **Private** in Windows settings, or other PCs can't connect. The setup warns you if it's Public.
+- Give the main PC a fixed IP address in your router (often called a DHCP reservation), so the bookmark on other PCs never changes.
+- Copy `C:\SIM\backups` somewhere off the PC now and then (USB stick or cloud drive).
 
-### 4. Start it
-
-```bat
-scripts\start.bat
-```
-
-The window prints the addresses to use, for example:
-
-```
-On this PC:  http://localhost:3000
-On the shop network:  http://192.168.1.20:3000
-```
-
-The first start creates the tables and the shelves A1 to D3.
-
-### 5. Let the other PCs in
-
-Windows Firewall blocks the port at first. In an **administrator** Command Prompt:
-
-```bat
-netsh advfirewall firewall add rule name="Parts Inventory" dir=in action=allow protocol=TCP localport=3000 profile=private
-```
-
-Make sure the shop network is set to **Private** in Windows network settings. Then open the "shop network" address on another PC or a phone on the same Wi-Fi. Bookmark it.
-
-Tip: give the main PC a fixed IP address in your router (often called a DHCP reservation), so the address never changes.
-
-### 6. Start it automatically when the PC boots
-
-1. Open **Task Scheduler** and choose **Create Task** (not Basic Task).
-2. General: name it `Parts Inventory`, choose **Run whether user is logged on or not**.
-3. Triggers: **New**, Begin the task **At startup**.
-4. Actions: **New**, Program `C:\SIM\scripts\start.bat`, Start in `C:\SIM`.
-5. Settings: untick **Stop the task if it runs longer than**. Tick **If the task fails, restart every 1 minute**.
-6. Save, enter your Windows password, then right-click the task and **Run**.
-
-Also set the PC's power plan so it never sleeps.
-
-### 7. Back up every night
-
-`scripts\backup.bat` saves the whole database into the `backups` folder. It needs PostgreSQL's tools on PATH: add `C:\Program Files\PostgreSQL\16\bin` (or your version) to the system PATH. Then add a second scheduled task that runs `C:\SIM\scripts\backup.bat` daily. Copy the `backups` folder somewhere off the PC now and then (USB stick or cloud drive).
-
-To restore a backup into an empty `sim` database: `pg_restore --clean --if-exists -d "postgres://sim:PASSWORD@localhost/sim" backups\sim_DATE.dump`
+To restore a backup: `pg_restore --clean --if-exists -d "<DATABASE_URL from .env>" C:\SIM\backups\sim_DATE.dump` (pg_restore is in PostgreSQL's `bin` folder).
 
 ---
 
-## Updating the main PC
+## Updating
 
-When a new version is on GitHub:
-
-1. Stop the app: in Task Scheduler right-click **Parts Inventory** and **End** (or close the window if you started it by hand).
-2. Run `scripts\update.bat`. It downloads the new version and its packages.
-3. Start the app again: right-click the task and **Run**.
-
-Any database changes in the new version are applied automatically when it starts. Your data stays.
+Double-click **`C:\SIM\Update.bat`** and say yes to the Administrator prompt. It stops the app, takes a backup, downloads the new version, and starts the app again. Database changes are applied automatically when the app starts, and your data stays. If the update fails, the app is started again on the version it had.
 
 ---
 
@@ -139,4 +87,4 @@ Layout:
 - `db/migrations/` SQL files applied in order on start (and by `npm run migrate`). Never edit one that has shipped; add a new numbered file.
 - `src/api.js` the JSON API under `/api`.
 - `public/` the web pages (plain HTML, CSS and JavaScript).
-- `scripts/` Windows start, update and backup scripts.
+- `scripts/install.ps1`, `scripts/update.ps1`, `scripts/backup.ps1` the Windows setup, update and backup. `Setup.bat` and `Update.bat` run them as Administrator by double-click.
