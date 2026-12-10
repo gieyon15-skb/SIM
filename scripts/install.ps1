@@ -20,6 +20,17 @@ $RepoUrl = 'https://github.com/gieyon15-skb/SIM.git'
 $TaskName = 'Parts Inventory'
 $BackupTaskName = 'Parts Inventory Backup'
 
+# Turn off QuickEdit for this window: otherwise one click inside it silently pauses the script.
+try {
+  Add-Type -Namespace SimConsole -Name Mode -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@ -ErrorAction Stop
+  $h = [SimConsole.Mode]::GetStdHandle(-10); $m = 0
+  if ([SimConsole.Mode]::GetConsoleMode($h, [ref]$m)) { [SimConsole.Mode]::SetConsoleMode($h, ($m -band (-bnot 0x40)) -bor 0x80) | Out-Null }
+} catch {}
+
 function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Ok($msg)   { Write-Host "    $msg" -ForegroundColor Green }
 function Fail($msg) { Write-Host "`nSETUP STOPPED: $msg" -ForegroundColor Red; throw $msg }

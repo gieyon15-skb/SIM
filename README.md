@@ -29,7 +29,7 @@ The same steps work for a test laptop and for the main PC. It takes about 10 min
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/gieyon15-skb/SIM/main/scripts/install.ps1)))
    ```
 
-3. Wait for **All done**. The app opens in the browser, and the window shows the address the other PCs and phones should use, such as `http://192.168.1.20:3000`.
+3. Wait for **All done**. Some steps run quietly for several minutes. If it ever looks frozen, press **Enter** once (a click inside a PowerShell window can pause it). The app opens in the browser, and the window shows the address the other PCs and phones should use, such as `http://192.168.1.20:3000`.
 
 What the setup does, so nothing is a surprise:
 
