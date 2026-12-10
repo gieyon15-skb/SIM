@@ -29,7 +29,8 @@ Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
 
 try {
   Write-Host "==> Taking a backup first" -ForegroundColor Cyan
-  & (Join-Path $PSScriptRoot 'backup.ps1')
+  node (Join-Path $InstallDir 'src\backup.js')
+  if ($LASTEXITCODE -ne 0) { throw 'Backup failed, so nothing was changed.' }
 
   Write-Host "==> Downloading the latest version ($Branch)" -ForegroundColor Cyan
   $before = (git -C $InstallDir rev-parse HEAD).Trim()

@@ -1,6 +1,6 @@
 # Parts Inventory - one-step Windows setup.
 #
-# Installs what is missing (Git, Node.js, PostgreSQL), downloads the app, creates the
+# Installs what is missing (Git, Node.js, its own PostgreSQL), downloads the app, creates the
 # database, opens the firewall port, and makes the app start by itself when Windows starts.
 # Safe to run again: it skips what is already done.
 #
@@ -56,7 +56,7 @@ function New-Password([int]$len = 24) {
 
 function Winget-Install($id, $extra = @()) {
   Write-Host "    Installing $id with winget. This can take several minutes with no new output; please wait." -ForegroundColor Yellow
-  Write-Host "    (Do not click inside this window: that pauses it. If the title starts with 'Select', press Esc.)" -ForegroundColor Yellow
+  Write-Host "    (If it ever looks frozen, press Enter once.)" -ForegroundColor Yellow
   # --source winget skips the Microsoft Store source, which can stall on first use.
   $wargs = @('install', '--id', $id, '--exact', '--source', 'winget', '--silent', '--disable-interactivity',
              '--accept-package-agreements', '--accept-source-agreements') + $extra
@@ -67,24 +67,6 @@ function Winget-Install($id, $extra = @()) {
   if ($code -in 0, -1978335189, -1978334967, -1978334966) { return $true }
   Write-Host "    winget reported code $code ($('0x{0:X8}' -f $code)) for $id." -ForegroundColor Yellow
   return $false
-}
-
-function Show-PgInstallLog {
-  $logs = Get-ChildItem $env:TEMP -Filter '*postgres*.log' -ErrorAction SilentlyContinue |
-          Sort-Object LastWriteTime -Descending | Select-Object -First 1
-  if ($logs) {
-    Write-Host "`n--- Last lines of $($logs.FullName) ---" -ForegroundColor Yellow
-    Get-Content $logs.FullName -Tail 25 | ForEach-Object { Write-Host "    $_" }
-    Write-Host '--- end ---' -ForegroundColor Yellow
-  }
-}
-
-function Find-PgBin {
-  $dirs = Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory -ErrorAction SilentlyContinue |
-          Where-Object { Test-Path (Join-Path $_.FullName 'bin\psql.exe') } |
-          Sort-Object { [int]($_.Name -replace '\D.*$', '') } -Descending
-  if ($dirs) { return (Join-Path $dirs[0].FullName 'bin') }
-  return $null
 }
 
 # ---------------------------------------------------------------- checks
@@ -120,71 +102,14 @@ if (-not $NodeExe) { $NodeExe = 'C:\Program Files\nodejs\node.exe' }
 if (-not (Test-Path $NodeExe)) { Fail 'Node.js was installed but node.exe was not found. Restart the PC and run setup again.' }
 $NpmCmd = Join-Path (Split-Path $NodeExe) 'npm.cmd'
 
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$SuperFile = Join-Path $InstallDir '.postgres-admin-password'
-
-Step 'Checking PostgreSQL'
-$SuperPass = $null
-$PgBin = Find-PgBin
-if ($PgBin) {
-  Ok "already installed ($PgBin)"
-  $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1
-  if (-not $svc) {
-    Fail "PostgreSQL files are in $PgBin but its service is missing, so an earlier install did not finish. Uninstall PostgreSQL in Settings > Apps, delete C:\Program Files\PostgreSQL, then run setup again."
-  }
-  if ($svc.Status -ne 'Running') { Start-Service $svc.Name -ErrorAction SilentlyContinue }
-  if (Test-Path $SuperFile) { $SuperPass = (Get-Content $SuperFile -Raw).Trim() }
-} else {
-  $SuperPass = New-Password
-  Set-Content -Path $SuperFile -Value $SuperPass -NoNewline
-  # Only Administrators and SYSTEM may read the saved admin password.
-  icacls $SuperFile /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
-  $pgArgs = "--mode unattended --unattendedmodeui none --superpassword $SuperPass --serverport 5432 --disable-components stackbuilder"
-  # The 390 MB download sometimes gets cut off by the server, so try winget twice...
-  $wingetOk = $false
-  for ($try = 1; $try -le 2 -and -not (Find-PgBin); $try++) {
-    if ($try -gt 1) { Write-Host '    Download failed, trying again...' -ForegroundColor Yellow }
-    $wingetOk = Winget-Install 'PostgreSQL.PostgreSQL.16' @('--override', $pgArgs)
-  }
-  # ...then fall back to downloading it ourselves with BITS, which resumes after drops.
-  if (-not (Find-PgBin)) {
-    Write-Host '    Downloading PostgreSQL directly instead (resumes if the connection drops)...' -ForegroundColor Yellow
-    $url = (winget show --id PostgreSQL.PostgreSQL.16 --exact --source winget |
-            Select-String 'Installer Url:\s*(\S+)' | Select-Object -First 1).Matches.Groups[1].Value
-    if (-not $url) { $url = 'https://get.enterprisedb.com/postgresql/postgresql-16.16-3-windows-x64.exe' }
-    $exe = Join-Path $env:TEMP 'postgresql-setup.exe'
-    $got = $false
-    for ($try = 1; $try -le 5 -and -not $got; $try++) {
-      try {
-        Start-BitsTransfer -Source $url -Destination $exe -DisplayName 'PostgreSQL download' -ErrorAction Stop
-        $got = $true
-      } catch {
-        Write-Host "    Download attempt $try failed: $($_.Exception.Message)" -ForegroundColor Yellow
-        Start-Sleep -Seconds (10 * $try)
-      }
-    }
-    if (-not $got) {
-      Remove-Item $SuperFile -Force -ErrorAction SilentlyContinue
-      Fail "Could not download PostgreSQL from $url. Check the internet connection and run setup again later."
-    }
-    Write-Host '    Installing PostgreSQL. This takes a few minutes with no new output; please wait.' -ForegroundColor Yellow
-    $p = Start-Process -FilePath $exe -ArgumentList $pgArgs -Wait -PassThru
-    Write-Host "    PostgreSQL installer finished (code $($p.ExitCode))."
-    $wingetOk = $true
-  }
-  # Judge by the result, not winget's code: the PostgreSQL installer's codes are unreliable.
-  $PgBin = Find-PgBin
-  $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1
-  if (-not $PgBin -or -not $svc) {
-    Show-PgInstallLog
-    Remove-Item $SuperFile -Force -ErrorAction SilentlyContinue
-    Fail 'PostgreSQL did not install. Send the lines above (or a photo of this window) to get it fixed.'
-  }
-  if ($svc.Status -ne 'Running') { Start-Service $svc.Name -ErrorAction SilentlyContinue }
-  if (-not $wingetOk) { Write-Host '    PostgreSQL is installed despite that code, carrying on.' -ForegroundColor Yellow }
-  Ok "installed ($PgBin)"
+Step 'Checking the Microsoft Visual C++ runtime (PostgreSQL needs it)'
+if (Test-Path "$env:SystemRoot\System32\vcruntime140_1.dll") { Ok 'already installed' } else {
+  Winget-Install 'Microsoft.VCRedist.2015+.x64' | Out-Null
+  if (-not (Test-Path "$env:SystemRoot\System32\vcruntime140_1.dll")) { Fail 'The Visual C++ runtime did not install. Restart the PC and run setup again.' }
+  Ok 'installed'
 }
-$Psql = Join-Path $PgBin 'psql.exe'
+
+New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 # ---------------------------------------------------------------- app files
 Step "Getting the app into $InstallDir"
@@ -219,47 +144,96 @@ Pop-Location
 Ok 'done'
 
 # ---------------------------------------------------------------- database
-Step 'Setting up the database'
+# PostgreSQL is kept inside the app folder and runs as its own Windows service on port 5433,
+# so it never clashes with another PostgreSQL. Its program files come from the npm registry
+# (about 40 MB), the same place the app's other packages come from.
+$PgVersion = '18.7.0-beta.19'   # npm package @embedded-postgres/windows-x64 = PostgreSQL 18.7
+$PgPort = 5433
+$PgService = 'SIM-PostgreSQL'
+$PgDir = Join-Path $InstallDir 'pgsql'
+$PgData = Join-Path $InstallDir 'pgdata'
+$SuperFile = Join-Path $InstallDir '.postgres-admin-password'
+
+Step 'Checking the database server (PostgreSQL 18)'
+if (-not (Test-Path (Join-Path $PgDir 'bin\postgres.exe'))) {
+  Write-Host '    Downloading PostgreSQL (about 40 MB)...' -ForegroundColor Yellow
+  $tmp = Join-Path $env:TEMP ('sim-pg-' + [guid]::NewGuid())
+  New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+  Push-Location $tmp
+  & $NpmCmd pack "@embedded-postgres/windows-x64@$PgVersion" --silent | Out-Null
+  $code = $LASTEXITCODE
+  Pop-Location
+  $tgz = Get-ChildItem $tmp -Filter '*.tgz' | Select-Object -First 1
+  if ($code -ne 0 -or -not $tgz) { Fail 'Could not download PostgreSQL. Check the internet connection and run setup again.' }
+  & "$env:SystemRoot\System32\tar.exe" -xzf $tgz.FullName -C $tmp
+  if ($LASTEXITCODE -ne 0) { Fail 'Could not unpack PostgreSQL.' }
+  if (Test-Path $PgDir) { Remove-Item $PgDir -Recurse -Force }
+  Move-Item (Join-Path $tmp 'package\native') $PgDir
+  Remove-Item $tmp -Recurse -Force
+  Ok "downloaded to $PgDir"
+} else { Ok 'program files present' }
+$PgBin = Join-Path $PgDir 'bin'
+
+# Accounts by SID so this works on any Windows language.
+$NetSvc = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-20').Translate([Security.Principal.NTAccount]).Value
+$Me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+if (-not (Test-Path (Join-Path $PgData 'PG_VERSION'))) {
+  Step 'Creating the database storage'
+  $SuperPass = New-Password
+  Set-Content -Path $SuperFile -Value $SuperPass -NoNewline
+  icacls $SuperFile /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
+  New-Item -ItemType Directory -Force -Path $PgData | Out-Null
+  icacls $PgData /grant "*${Me}:(OI)(CI)F" '*S-1-5-20:(OI)(CI)F' | Out-Null
+  # initdb drops admin rights while it runs, so give it a password file it can read, then delete it.
+  $pwTmp = Join-Path $env:TEMP ('sim-pw-' + [guid]::NewGuid())
+  Set-Content -Path $pwTmp -Value $SuperPass -NoNewline -Encoding ascii
+  & (Join-Path $PgBin 'initdb.exe') -D $PgData -U postgres -A scram-sha-256 --pwfile $pwTmp -E UTF8 --no-locale | Out-Host
+  $code = $LASTEXITCODE
+  Remove-Item $pwTmp -Force
+  if ($code -ne 0) { Fail 'initdb failed (see the lines above).' }
+  Add-Content -Path (Join-Path $PgData 'postgresql.conf') -Encoding ascii -Value @"
+
+# Parts Inventory settings
+port = $PgPort
+listen_addresses = 'localhost'
+"@
+  Ok 'created'
+} else {
+  if (-not (Test-Path $SuperFile)) { Fail "Database storage exists in $PgData but $SuperFile is missing." }
+  $SuperPass = (Get-Content $SuperFile -Raw).Trim()
+}
+
+Step 'Making the database start with Windows'
+if (-not (Get-Service -Name $PgService -ErrorAction SilentlyContinue)) {
+  & (Join-Path $PgBin 'pg_ctl.exe') register -N $PgService -D $PgData -S auto -U $NetSvc | Out-Host
+  if ($LASTEXITCODE -ne 0) { Fail 'Could not register the database service.' }
+}
+if ((Get-Service -Name $PgService).Status -ne 'Running') {
+  try { Start-Service $PgService } catch {
+    Fail "The database service would not start. Event Viewer > Windows Logs > Application may say why. ($($_.Exception.Message))"
+  }
+}
+Ok "service '$PgService' running on port $PgPort"
+
+Step 'Setting up the app database'
 $EnvFile = Join-Path $InstallDir '.env'
 if (Test-Path $EnvFile) {
   Ok '.env already exists, keeping it'
 } else {
-  if (-not $SuperPass) {
-    $sec = Read-Host -AsSecureString 'Enter the password of the PostgreSQL "postgres" user on this PC'
-    $SuperPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-  }
-  $env:PGPASSWORD = $SuperPass
-  $ready = $false
-  for ($i = 0; $i -lt 30; $i++) {   # the service can take a moment after install
-    Quiet { & $Psql -h localhost -U postgres -d postgres -tAc 'SELECT 1' }
-    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
-    Start-Sleep -Seconds 2
-  }
-  if (-not $ready) { Fail 'Cannot sign in to PostgreSQL as "postgres". Check the password and that the postgresql service is running.' }
   $AppPass = New-Password
-  & $Psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c @"
-DO `$`$ BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'sim') THEN
-    ALTER ROLE sim LOGIN PASSWORD '$AppPass';
-  ELSE
-    CREATE ROLE sim LOGIN PASSWORD '$AppPass';
-  END IF;
-END `$`$;
-"@ | Out-Null
-  if ($LASTEXITCODE -ne 0) { Fail 'Could not create the database user.' }
-  $hasDb = & $Psql -h localhost -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'sim'"
-  if ("$hasDb".Trim() -ne '1') {
-    & $Psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sim OWNER sim' | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail 'Could not create the database.' }
-  }
+  $env:SUPER_URL = "postgres://postgres:$SuperPass@localhost:$PgPort/postgres"
+  $env:APP_PASSWORD = $AppPass
+  & $NodeExe (Join-Path $InstallDir 'src\setup-db.js') | Out-Host
+  $code = $LASTEXITCODE
+  Remove-Item Env:SUPER_URL, Env:APP_PASSWORD
+  if ($code -ne 0) { Fail 'Could not create the app database (see the line above).' }
   @"
-DATABASE_URL=postgres://sim:$AppPass@localhost:5432/sim
+DATABASE_URL=postgres://sim:$AppPass@localhost:$PgPort/sim
 PORT=$Port
 HOST=0.0.0.0
-PG_BIN=$PgBin
 "@ | Set-Content -Path $EnvFile -Encoding ascii
   icacls $EnvFile /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
-  Remove-Item Env:PGPASSWORD
   Ok 'database "sim" ready'
 }
 
@@ -291,8 +265,8 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Pr
   -Settings $settings -Force | Out-Null
 Ok "task '$TaskName' registered"
 
-$bAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
-  -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$InstallDir\scripts\backup.ps1`"" -WorkingDirectory $InstallDir
+$bAction = New-ScheduledTaskAction -Execute $NodeExe `
+  -Argument "`"$InstallDir\src\backup.js`"" -WorkingDirectory $InstallDir
 $bTrigger = New-ScheduledTaskTrigger -Daily -At '11:00 PM'
 Register-ScheduledTask -TaskName $BackupTaskName -Action $bAction -Trigger $bTrigger -Principal $principal `
   -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries) -Force | Out-Null

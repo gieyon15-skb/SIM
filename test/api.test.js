@@ -111,3 +111,31 @@ test('two PCs taking the last unit at once: only one succeeds', async () => {
   assert.equal(results.filter((r) => r.status === 409).length, 7);
   assert.equal((await call('GET', `/parts/${p.part_id}`)).body.qty, 0);
 });
+
+test('backup and restore round trip', async () => {
+  const os = require('node:os');
+  const path = require('node:path');
+  const { backup } = require('../src/backup');
+  const { restore } = require('../src/restore');
+  const dir = require('node:fs').mkdtempSync(path.join(os.tmpdir(), 'simbk-'));
+  const file = await backup(pool, dir);
+  const before = (await pool.query('SELECT part_id, location_id, qty FROM stock_levels ORDER BY 1, 2')).rows;
+  const parts = (await pool.query('SELECT count(*)::int AS n FROM parts')).rows[0].n;
+
+  const url2 = url.replace(/\/[^/]+$/, '/sim_restore_test');
+  await pool.query('DROP DATABASE IF EXISTS sim_restore_test');
+  await pool.query('CREATE DATABASE sim_restore_test');
+  const pool2 = createPool(url2);
+  try {
+    await restore(pool2, file);
+    assert.deepEqual((await pool2.query('SELECT part_id, location_id, qty FROM stock_levels ORDER BY 1, 2')).rows, before);
+    assert.equal((await pool2.query('SELECT count(*)::int AS n FROM parts')).rows[0].n, parts);
+    assert.equal((await pool2.query('SELECT * FROM stock_level_drift')).rowCount, 0);
+    // New rows get fresh ids after a restore.
+    await pool2.query("INSERT INTO parts (part_code, name) VALUES ('NEW-1', 'after restore')");
+    await assert.rejects(restore(pool2, file), /already has data/);
+  } finally {
+    await pool2.end();
+    await pool.query('DROP DATABASE sim_restore_test');
+  }
+});

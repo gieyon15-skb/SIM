@@ -33,13 +33,14 @@ The same steps work for a test laptop and for the main PC. It takes about 10 min
 
 What the setup does, so nothing is a surprise:
 
-- Installs **Git**, **Node.js** and **PostgreSQL** with `winget` if they are missing. A fresh PostgreSQL gets a random admin password, saved in `C:\SIM\.postgres-admin-password` (readable by Administrators only).
-- Downloads the app to `C:\SIM`, creates the `sim` database with its own random password (in `C:\SIM\.env`), and creates the shelves A1 to D3.
+- Installs **Git**, **Node.js** and the Microsoft Visual C++ runtime with `winget` if they are missing.
+- Downloads the app to `C:\SIM` and its own **PostgreSQL 18** into `C:\SIM\pgsql` (about 40 MB, from the npm registry). The data lives in `C:\SIM\pgdata`. It runs as the Windows service **SIM-PostgreSQL** on port 5433, only reachable from the PC itself, so it never clashes with another PostgreSQL.
+- Creates the `sim` database with random passwords: the app's in `C:\SIM\.env`, the PostgreSQL admin's in `C:\SIM\.postgres-admin-password`. Both are readable by Administrators only.
 - Opens port 3000 in Windows Firewall for Private networks.
 - Adds two scheduled tasks: **Parts Inventory** starts the app when Windows starts, even before anyone signs in, and it keeps retrying until the database is ready; **Parts Inventory Backup** saves the database every night at 11 PM into `C:\SIM\backups`, keeping the last 30.
 - Turns off sleep while the PC is plugged in.
 
-Running it again is safe: it skips what is done and repairs what is missing. If PostgreSQL was already on the PC before, it asks for that PostgreSQL's `postgres` password once.
+Running it again is safe: it skips what is done and repairs what is missing.
 
 If something fails, the window says which step stopped. The app's own log is `C:\SIM\logs\server.log`.
 
@@ -49,7 +50,7 @@ Tips for the main PC:
 - Give the main PC a fixed IP address in your router (often called a DHCP reservation), so the bookmark on other PCs never changes.
 - Copy `C:\SIM\backups` somewhere off the PC now and then (USB stick or cloud drive).
 
-To restore a backup: `pg_restore --clean --if-exists -d "<DATABASE_URL from .env>" C:\SIM\backups\sim_DATE.dump` (pg_restore is in PostgreSQL's `bin` folder).
+To restore a backup into a fresh install (before anything has been entered), open Command Prompt as administrator in `C:\SIM` and run `node src\restore.js backups\sim_DATE.json.gz`.
 
 ---
 
@@ -87,4 +88,4 @@ Layout:
 - `db/migrations/` SQL files applied in order on start (and by `npm run migrate`). Never edit one that has shipped; add a new numbered file.
 - `src/api.js` the JSON API under `/api`.
 - `public/` the web pages (plain HTML, CSS and JavaScript).
-- `scripts/install.ps1`, `scripts/update.ps1`, `scripts/backup.ps1` the Windows setup, update and backup. `Setup.bat` and `Update.bat` run them as Administrator by double-click.
+- `scripts/install.ps1`, `scripts/update.ps1` the Windows setup and update. `src/backup.js` and `src/restore.js` save and load the whole database as one file. `Setup.bat` and `Update.bat` run them as Administrator by double-click.
