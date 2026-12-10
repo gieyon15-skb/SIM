@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parts Inventory</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">Parts Inventory</a>
+    <nav id="nav">
+      <a href="#/" data-nav="search">Search</a>
+      <a href="#/in" data-nav="in">Stock in</a>
+      <a href="#/out" data-nav="out">Stock out</a>
+      <a href="#/shelves" data-nav="shelves">Shelves</a>
+      <a href="#/counts" data-nav="counts">Counts</a>
+      <a href="#/history" data-nav="history">History</a>
+      <a href="#/part/new" data-nav="new" class="nav-add">+ New part</a>
+    </nav>
+  </header>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <main id="view"></main>
+  <script src="app.js"></script>
+</body>
+</html>

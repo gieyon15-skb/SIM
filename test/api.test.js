@@ -1,0 +1,113 @@
+'use strict';
+// Integration tests against a real PostgreSQL database.
+// Uses TEST_DATABASE_URL (default postgres://sim:sim@localhost:5432/sim_test). ALL DATA IN IT IS WIPED.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createPool } = require('../src/db');
+const { migrate } = require('../src/migrate');
+const { buildApp } = require('../src/app');
+
+const url = process.env.TEST_DATABASE_URL || 'postgres://sim:sim@localhost:5432/sim_test';
+let pool, server, base;
+
+async function call(method, path, body) {
+  const res = await fetch(base + path, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+test.before(async () => {
+  pool = createPool(url);
+  await pool.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await migrate(pool, () => {});
+  server = buildApp(pool).listen(0);
+  await new Promise((r) => server.once('listening', r));
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+test.after(async () => { server.close(); await pool.end(); });
+
+const shelf = async (code) => (await call('GET', '/meta')).body.locations.find((l) => l.code === code).location_id;
+
+test('twelve shelves A1 to D3 exist', async () => {
+  const { body } = await call('GET', '/meta');
+  assert.deepEqual(body.locations.map((l) => l.code),
+    ['A1', 'A2', 'A3', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3', 'D1', 'D2', 'D3']);
+});
+
+test('parts, stock in, out, move, and no negative stock', async () => {
+  const a1 = await shelf('A1');
+  const b2 = await shelf('B2');
+  const p = await call('POST', '/parts', {
+    part_code: 'BP-1', name: 'Brake pads', sell_price: '99.50', reorder_level: 2,
+    fitments: [{ make: 'Toyota', model: 'Corolla', year_from: 2009, year_to: 2013 }] });
+  assert.equal(p.status, 201);
+  const id = p.body.part_id;
+  assert.equal((await call('POST', '/parts', { part_code: 'bp-1', name: 'x' })).status, 409);
+
+  assert.equal((await call('POST', '/stock/in', { part_id: id, location_id: a1, qty: 3, supplier: 'Island Auto', unit_cost: '60' })).body.shelf_qty, 3);
+  const over = await call('POST', '/stock/out', { part_id: id, location_id: a1, qty: 4 });
+  assert.equal(over.status, 409);
+  assert.match(over.body.error, /only 3 on shelf A1/);
+  assert.equal((await call('POST', '/stock/out', { part_id: id, location_id: a1, qty: 1, note: 'walk-in' })).body.shelf_qty, 2);
+  const mv = await call('POST', '/stock/transfer', { part_id: id, from_location_id: a1, to_location_id: b2, qty: 2 });
+  assert.deepEqual([mv.body.from_qty, mv.body.to_qty], [0, 2]);
+  assert.equal((await call('POST', '/stock/transfer', { part_id: id, from_location_id: a1, to_location_id: b2, qty: 1 })).status, 409);
+  assert.equal((await call('POST', '/stock/out', { part_id: id, location_id: a1, qty: 0 })).status, 400);
+
+  const part = (await call('GET', `/parts/${id}`)).body;
+  assert.equal(part.qty, 2);
+  assert.deepEqual(part.shelves.map((s) => [s.location, s.qty]), [['B2', 2]]);
+  assert.equal((await call('GET', `/movements?part_id=${id}`)).body.length, 4);
+});
+
+test('search by make with optional model and year', async () => {
+  await call('POST', '/parts', { part_code: 'OF-1', name: 'Oil filter',
+    fitments: [{ make: 'Honda' }, { make: 'toyota', model: 'Yaris', year_from: 2015 }] });
+  const meta = (await call('GET', '/meta')).body;
+  assert.equal(meta.makes.length, 2, 'make names are matched without case');
+  const toyota = meta.makes.find((m) => m.name === 'Toyota').make_id;
+  const corolla = meta.models.find((m) => m.name === 'Corolla').model_id;
+  const codes = async (q) => (await call('GET', '/parts' + q)).body.map((p) => p.part_code);
+  assert.deepEqual(await codes(`?make_id=${toyota}`), ['BP-1', 'OF-1']);
+  assert.deepEqual(await codes(`?make_id=${toyota}&model_id=${corolla}`), ['BP-1']);
+  assert.deepEqual(await codes(`?make_id=${toyota}&year=2014`), []);
+  assert.deepEqual(await codes(`?make_id=${toyota}&year=2016`), ['OF-1']);
+  assert.deepEqual(await codes('?q=filter'), ['OF-1']);
+  assert.deepEqual(await codes('?in_stock=1'), ['BP-1']);
+  assert.deepEqual(await codes('?low=1'), ['BP-1']);
+  assert.equal((await call('GET', '/parts?year=2010')).status, 400);
+});
+
+test('count session sets stock to what was counted', async () => {
+  const b2 = await shelf('B2');
+  const c3 = await shelf('C3');
+  const parts = (await call('GET', '/parts')).body;
+  const bp = parts.find((p) => p.part_code === 'BP-1').part_id;
+  const of = parts.find((p) => p.part_code === 'OF-1').part_id;
+  const c = (await call('POST', '/counts', { note: 'Opening' })).body;
+  await call('PUT', `/counts/${c.count_id}/lines`, { part_id: bp, location_id: b2, counted_qty: 5 });
+  await call('PUT', `/counts/${c.count_id}/lines`, { part_id: of, location_id: c3, counted_qty: 9 });
+  await call('PUT', `/counts/${c.count_id}/lines`, { part_id: of, location_id: c3, counted_qty: 8 }); // recount replaces
+  const view = (await call('GET', `/counts/${c.count_id}`)).body;
+  assert.deepEqual(view.lines.map((l) => [l.location, l.counted_qty, l.difference]), [['B2', 5, 3], ['C3', 8, 8]]);
+  assert.equal((await call('POST', `/counts/${c.count_id}/post`)).body.movements, 2);
+  assert.equal((await call('POST', `/counts/${c.count_id}/post`)).status, 409);
+  assert.equal((await call('PUT', `/counts/${c.count_id}/lines`, { part_id: bp, location_id: b2, counted_qty: 1 })).status, 409);
+  assert.equal((await call('GET', `/parts/${bp}`)).body.qty, 5);
+  assert.equal((await call('GET', `/parts/${of}`)).body.qty, 8);
+  const drift = await pool.query('SELECT * FROM stock_level_drift');
+  assert.equal(drift.rowCount, 0);
+});
+
+test('two PCs taking the last unit at once: only one succeeds', async () => {
+  const d1 = await shelf('D1');
+  const p = (await call('POST', '/parts', { part_code: 'LAST-1', name: 'Last one' })).body;
+  await call('POST', '/stock/in', { part_id: p.part_id, location_id: d1, qty: 1 });
+  const results = await Promise.all(Array.from({ length: 8 }, () =>
+    call('POST', '/stock/out', { part_id: p.part_id, location_id: d1, qty: 1 })));
+  assert.equal(results.filter((r) => r.status === 201).length, 1);
+  assert.equal(results.filter((r) => r.status === 409).length, 7);
+  assert.equal((await call('GET', `/parts/${p.part_id}`)).body.qty, 0);
+});
