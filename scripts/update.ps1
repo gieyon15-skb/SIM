@@ -16,6 +16,15 @@ try {
 } catch {}
 $Branch = (git -C $InstallDir rev-parse --abbrev-ref HEAD).Trim()
 
+function Test-App([int]$p) {
+  # Plain .NET request with no proxy: works on any Windows PowerShell setup.
+  try {
+    $r = [Net.WebRequest]::Create("http://127.0.0.1:$p/api/health")
+    $r.Proxy = $null; $r.Timeout = 3000
+    $resp = $r.GetResponse(); $ok = [int]$resp.StatusCode -eq 200; $resp.Close(); return $ok
+  } catch { return $false }
+}
+
 function Start-App {
   Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 }
@@ -61,10 +70,9 @@ Start-App
 $port = 3000
 $envLine = Get-Content (Join-Path $InstallDir '.env') | Where-Object { $_ -match '^PORT=' }
 if ($envLine) { $port = [int]($envLine -replace '^PORT=', '') }
-for ($i = 0; $i -lt 40; $i++) {
+for ($i = 0; $i -lt 90; $i++) {
   Start-Sleep -Seconds 1
-  try { Invoke-RestMethod "http://localhost:$port/api/health" -TimeoutSec 2 | Out-Null
-        Write-Host "`nUpdate done. The app is running." -ForegroundColor Green; exit 0 } catch {}
+  if (Test-App $port) { Write-Host "`nUpdate done. The app is running." -ForegroundColor Green; exit 0 }
 }
 Write-Host "`nThe app did not come back. Look at $InstallDir\logs\server.log" -ForegroundColor Red
 exit 1

@@ -69,6 +69,15 @@ function Winget-Install($id, $extra = @()) {
   return $false
 }
 
+function Test-App([int]$p) {
+  # Plain .NET request with no proxy: works on any Windows PowerShell setup.
+  try {
+    $r = [Net.WebRequest]::Create("http://127.0.0.1:$p/api/health")
+    $r.Proxy = $null; $r.Timeout = 3000
+    $resp = $r.GetResponse(); $ok = [int]$resp.StatusCode -eq 200; $resp.Close(); return $ok
+  } catch { return $false }
+}
+
 # ---------------------------------------------------------------- checks
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
   [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -286,11 +295,11 @@ Ok 'sleep turned off while plugged in'
 Step 'Starting the app'
 Start-ScheduledTask -TaskName $TaskName
 $up = $false
-for ($i = 0; $i -lt 30; $i++) {
+for ($i = 0; $i -lt 90; $i++) {
   Start-Sleep -Seconds 1
-  try { Invoke-RestMethod "http://localhost:$Port/api/health" -TimeoutSec 2 | Out-Null; $up = $true; break } catch {}
+  if (Test-App $Port) { $up = $true; break }
 }
-if (-not $up) { Fail "The app did not start. Look at $LogDir\server.log" }
+if (-not $up) { Fail "The app did not answer within 90 seconds. Try http://localhost:$Port in a browser; if it does not open, look at $LogDir\server.log" }
 
 $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
