@@ -60,11 +60,23 @@ function Winget-Install($id, $extra = @()) {
   # --source winget skips the Microsoft Store source, which can stall on first use.
   $wargs = @('install', '--id', $id, '--exact', '--source', 'winget', '--silent', '--disable-interactivity',
              '--accept-package-agreements', '--accept-source-agreements') + $extra
-  & winget @wargs
-  if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) { # -1978335189 = already installed
-    Fail "winget could not install $id (code $LASTEXITCODE)."
-  }
+  & winget @wargs | Out-Host
+  $code = $LASTEXITCODE
   Refresh-Path
+  # 0 = ok, 0x8A15002B = already installed, 0x8A150109/0x8A15010A = installed but wants a restart
+  if ($code -in 0, -1978335189, -1978334967, -1978334966) { return $true }
+  Write-Host "    winget reported code $code ($('0x{0:X8}' -f $code)) for $id." -ForegroundColor Yellow
+  return $false
+}
+
+function Show-PgInstallLog {
+  $logs = Get-ChildItem $env:TEMP -Filter '*postgres*.log' -ErrorAction SilentlyContinue |
+          Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if ($logs) {
+    Write-Host "`n--- Last lines of $($logs.FullName) ---" -ForegroundColor Yellow
+    Get-Content $logs.FullName -Tail 25 | ForEach-Object { Write-Host "    $_" }
+    Write-Host '--- end ---' -ForegroundColor Yellow
+  }
 }
 
 function Find-PgBin {
@@ -92,13 +104,17 @@ Ok 'ready'
 
 Step 'Checking Git'
 Refresh-Path
-if (Get-Command git -ErrorAction SilentlyContinue) { Ok 'already installed' } else { Winget-Install 'Git.Git'; Ok 'installed' }
+if (Get-Command git -ErrorAction SilentlyContinue) { Ok 'already installed' } else {
+  Winget-Install 'Git.Git' | Out-Null
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail 'Git did not install. Restart the PC and run setup again.' }
+  Ok 'installed'
+}
 
 Step 'Checking Node.js'
 if (Get-Command node -ErrorAction SilentlyContinue) {
   $nodeMajor = [int]((node --version) -replace '^v(\d+).*', '$1')
-  if ($nodeMajor -lt 20) { Winget-Install 'OpenJS.NodeJS.LTS'; Ok 'upgraded' } else { Ok "already installed ($(node --version))" }
-} else { Winget-Install 'OpenJS.NodeJS.LTS'; Ok 'installed' }
+  if ($nodeMajor -lt 20) { Winget-Install 'OpenJS.NodeJS.LTS' | Out-Null; Ok 'upgraded' } else { Ok "already installed ($(node --version))" }
+} else { Winget-Install 'OpenJS.NodeJS.LTS' | Out-Null; Ok 'installed' }
 $NodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
 if (-not $NodeExe) { $NodeExe = 'C:\Program Files\nodejs\node.exe' }
 if (-not (Test-Path $NodeExe)) { Fail 'Node.js was installed but node.exe was not found. Restart the PC and run setup again.' }
@@ -112,17 +128,30 @@ $SuperPass = $null
 $PgBin = Find-PgBin
 if ($PgBin) {
   Ok "already installed ($PgBin)"
+  $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $svc) {
+    Fail "PostgreSQL files are in $PgBin but its service is missing, so an earlier install did not finish. Uninstall PostgreSQL in Settings > Apps, delete C:\Program Files\PostgreSQL, then run setup again."
+  }
+  if ($svc.Status -ne 'Running') { Start-Service $svc.Name -ErrorAction SilentlyContinue }
   if (Test-Path $SuperFile) { $SuperPass = (Get-Content $SuperFile -Raw).Trim() }
 } else {
   $SuperPass = New-Password
   Set-Content -Path $SuperFile -Value $SuperPass -NoNewline
   # Only Administrators and SYSTEM may read the saved admin password.
   icacls $SuperFile /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' | Out-Null
-  Winget-Install 'PostgreSQL.PostgreSQL.16' @('--override',
+  $wingetOk = Winget-Install 'PostgreSQL.PostgreSQL.16' @('--override',
     "--mode unattended --unattendedmodeui none --superpassword $SuperPass --serverport 5432 --disable-components stackbuilder")
+  # Judge by the result, not winget's code: the PostgreSQL installer's codes are unreliable.
   $PgBin = Find-PgBin
-  if (-not $PgBin) { Fail 'PostgreSQL install finished but its folder was not found.' }
-  Ok 'installed'
+  $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $PgBin -or -not $svc) {
+    Show-PgInstallLog
+    Remove-Item $SuperFile -Force -ErrorAction SilentlyContinue
+    Fail 'PostgreSQL did not install. Send the lines above (or a photo of this window) to get it fixed.'
+  }
+  if ($svc.Status -ne 'Running') { Start-Service $svc.Name -ErrorAction SilentlyContinue }
+  if (-not $wingetOk) { Write-Host '    PostgreSQL is installed despite that code, carrying on.' -ForegroundColor Yellow }
+  Ok "installed ($PgBin)"
 }
 $Psql = Join-Path $PgBin 'psql.exe'
 
