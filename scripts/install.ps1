@@ -74,6 +74,8 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 
 # ---------------------------------------------------------------- software
 Step 'Preparing winget (first use downloads its package list)'
+$wv = [version]((winget --version) -replace '^v', '' -replace '-.*$', '')
+if ($wv -lt [version]'1.4') { Fail "winget $wv is too old. Update 'App Installer' in the Microsoft Store, then run this again." }
 & winget source update --name winget --disable-interactivity
 Ok 'ready'
 
