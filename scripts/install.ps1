@@ -44,7 +44,11 @@ function New-Password([int]$len = 24) {
 }
 
 function Winget-Install($id, $extra = @()) {
-  $wargs = @('install', '--id', $id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements') + $extra
+  Write-Host "    Installing $id with winget. This can take several minutes with no new output; please wait." -ForegroundColor Yellow
+  Write-Host "    (Do not click inside this window: that pauses it. If the title starts with 'Select', press Esc.)" -ForegroundColor Yellow
+  # --source winget skips the Microsoft Store source, which can stall on first use.
+  $wargs = @('install', '--id', $id, '--exact', '--source', 'winget', '--silent', '--disable-interactivity',
+             '--accept-package-agreements', '--accept-source-agreements') + $extra
   & winget @wargs
   if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335189) { # -1978335189 = already installed
     Fail "winget could not install $id (code $LASTEXITCODE)."
@@ -69,6 +73,10 @@ if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
 }
 
 # ---------------------------------------------------------------- software
+Step 'Preparing winget (first use downloads its package list)'
+& winget source update --name winget --disable-interactivity
+Ok 'ready'
+
 Step 'Checking Git'
 Refresh-Path
 if (Get-Command git -ErrorAction SilentlyContinue) { Ok 'already installed' } else { Winget-Install 'Git.Git'; Ok 'installed' }
