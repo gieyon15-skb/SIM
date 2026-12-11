@@ -1,14 +1,14 @@
-# Parts Inventory
+# Autos ETC · Parts Inventory
 
 A stock manager for the car parts shop. It runs on one main PC that stays on, and every other PC and phone in the shop opens it in a web browser. Nothing to install on those.
 
 What it does in this first version:
 
-- **Parts list** with name, manufacturer's code, category, supplier, cost, sell price (EC$, tax included), reorder level, and which vehicles it fits (make, optional model, optional years).
+- **Parts list** with name, manufacturer's code, category, supplier, reorder level, and which vehicles it fits (make, optional model, optional years). No prices: this is a stock tracker only.
 - **Preset lists** so spelling stays consistent: about 40 common makes in a drop-down (a new make can still be added on purpose) and about 70 common part names to pick from while typing.
 - **Automatic part codes**: our shop code is built from the part name and first make, such as `AF-T-1` for the first Toyota air filter and `AF-T-2` for the next. It can be typed by hand instead. A new make or part name gets its own short code the first time it is used.
 - **Search** by code or name, and by make with model and year as optional filters.
-- **Stock in** (with optional supplier, unit cost, delivery slip), **stock out** (with optional note), and **move between shelves**.
+- **Stock in** (with optional supplier and delivery slip), **stock out** (with optional note), and **move between shelves**.
 - **Stock by shelf** for shelves A1 to D3.
 - **Count sessions**: walk the shelves entering what you find, then post. Use this for the opening stock and for recounts.
 - **Parts to reorder** on the home screen when a part is at or below its reorder level.

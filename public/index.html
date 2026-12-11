@@ -4,13 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0f172a">
-  <title>Parts Inventory</title>
+  <title>Autos ETC · Parts Inventory</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <header class="banner">
+    <a class="banner-brand" href="#/" aria-label="Autos ETC home">
+      <span class="emblem">
+        <svg viewBox="0 0 48 48" aria-hidden="true">
+          <circle cx="24" cy="24" r="19" fill="none" stroke="currentColor" stroke-width="3.5"/>
+          <circle cx="24" cy="24" r="6" fill="currentColor"/>
+          <path d="M24 5v13M24 30v13M5 24h13M30 24h13M10.6 10.6l9.2 9.2M28.2 28.2l9.2 9.2M37.4 10.6l-9.2 9.2M19.8 28.2l-9.2 9.2" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <span class="wordmark"><span class="w1">AUTOS</span><span class="w2">ETC</span></span>
+      <span class="tagline">Parts Inventory</span>
+    </a>
+    <div class="banner-right">
+      <span id="banner-date"></span>
+    </div>
+  </header>
   <div class="shell">
     <aside class="side">
-      <a class="brand" href="#/"><span class="brand-mark" data-icon="box"></span>Parts Inventory</a>
       <nav id="nav">
         <a href="#/" data-nav="search"><span data-icon="search"></span>Find a part</a>
         <a href="#/in" data-nav="in"><span data-icon="in"></span>Stock in</a>

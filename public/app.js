@@ -44,6 +44,9 @@ function icon(name) {
   return span;
 }
 document.querySelectorAll('[data-icon]').forEach((el) => el.replaceChildren(icon(el.dataset.icon)));
+const bannerDate = document.getElementById('banner-date');
+const tickDate = () => { bannerDate.textContent = new Date().toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }); };
+tickDate(); setInterval(tickDate, 30000);
 
 function pageHead(title, sub, ...actions) {
   return h('div', { class: 'page-head' },
@@ -71,7 +74,6 @@ function toast(msg, kind = 'ok') {
   toastTimer = setTimeout(() => { t.className = ''; }, kind === 'err' ? 6000 : 3000);
 }
 
-const fmtMoney = (v) => (v === null || v === undefined || v === '' ? '' : 'EC$' + Number(v).toFixed(2));
 const fmtDate = (v) => new Date(v).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const qs = (params) => {
   const u = new URLSearchParams();
@@ -177,13 +179,12 @@ function partsTable(parts, { emptyText = 'No parts found.' } = {}) {
   return h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {},
       h('th', {}, 'Code'), h('th', {}, 'Name'), h('th', { class: 'hide-sm' }, 'Fits'),
-      h('th', { class: 'num hide-sm' }, 'Price'), h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Shelf'))),
+      h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Shelf'))),
     h('tbody', {}, parts.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/part/' + p.part_id; } },
       h('td', {}, h('span', { class: 'code' }, p.part_code), p.mfr_code ? h('div', { class: 'muted small' }, p.mfr_code) : null),
       h('td', {}, p.name, !p.active ? h('span', { class: 'pill zero', style: 'margin-left:6px' }, 'retired') : null,
         p.category ? h('div', { class: 'muted small' }, p.category) : null),
       h('td', { class: 'hide-sm small' }, p.fitments.map(fitText).join(', ')),
-      h('td', { class: 'num hide-sm' }, fmtMoney(p.sell_price)),
       h('td', { class: 'num' }, qtyPill(p)),
       h('td', {}, shelfPills(p.shelves)))))));
 }
@@ -307,8 +308,6 @@ async function viewPart(id) {
       h('div', { class: 'facts' },
         h('div', {}, h('div', { class: 'label muted small' }, 'In stock'), h('div', { class: 'qty-big' }, p.qty)),
         fact('On shelf', shelfPills(p.shelves, { alwaysCount: true })),
-        fact('Sell price (tax incl.)', fmtMoney(p.sell_price) || '-'),
-        fact('Cost', fmtMoney(p.cost_price) || '-'),
         fact('Reorder at', p.reorder_level || '-')),
       h('div', { class: 'actions' },
         h('a', { class: 'btn', href: `#/in?part=${p.part_id}` }, icon('in'), 'Stock in'),
@@ -337,7 +336,6 @@ function movementsTable(moves, { showPart = true } = {}) {
       h('td', { class: 'num ' + (m.qty_change > 0 ? 'pos' : 'neg') }, (m.qty_change > 0 ? '+' : '') + m.qty_change),
       h('td', { class: 'small' }, [
         m.supplier ? `from ${m.supplier}` : null,
-        m.unit_cost ? `@ ${fmtMoney(m.unit_cost)}` : null,
         m.reference, m.note,
         m.count_id ? `count #${m.count_id}` : null,
       ].filter(Boolean).join(' · ')))))));
@@ -417,7 +415,7 @@ async function viewPartForm(id) {
     const body = {
       part_code: codeInput.hidden ? '' : codeInput.value, name: d.name, mfr_code: d.mfr_code,
       category: d.category, preferred_supplier: d.preferred_supplier,
-      cost_price: d.cost_price, sell_price: d.sell_price, reorder_level: d.reorder_level, notes: d.notes,
+      cost_price: p.cost_price, sell_price: p.sell_price, reorder_level: d.reorder_level, notes: d.notes,
       active: form.querySelector('[name=active]').checked, fitments,
     };
     try {
@@ -441,14 +439,9 @@ async function viewPartForm(id) {
     fitWrap,
     h('button', { type: 'button', class: 'secondary small', onclick: () => fitWrap.append(fitRow()) }, icon('plus'), 'Add another vehicle')),
   h('div', { class: 'card' },
-    h('div', { class: 'section-title' }, 'Price and stock'),
-    h('div', { class: 'row' },
-      h('label', {}, 'Cost price (EC$)', h('input', { name: 'cost_price', inputmode: 'decimal', value: p.cost_price || '', placeholder: '0.00' })),
-      h('label', {}, 'Sell price, tax incl. (EC$)', h('input', { name: 'sell_price', inputmode: 'decimal', value: p.sell_price || '', placeholder: '0.00' })),
-      h('label', {}, 'Reorder when at or below', h('input', { name: 'reorder_level', type: 'number', min: 0, value: p.reorder_level ?? 0 })))),
-  h('div', { class: 'card' },
     h('div', { class: 'section-title' }, 'More'),
     h('div', { class: 'row' },
+      h('label', {}, 'Reorder when at or below ', h('span', { class: 'hint' }, '(0 = never warn)'), h('input', { name: 'reorder_level', type: 'number', min: 0, value: p.reorder_level ?? 0 })),
       h('label', {}, 'Category ', h('span', { class: 'hint' }, '(optional)'), h('input', { name: 'category', list: 'dl-cats', value: p.category || '' })),
       h('label', {}, 'Supplier ', h('span', { class: 'hint' }, '(optional)'), h('input', { name: 'preferred_supplier', list: 'dl-sups', value: p.preferred_supplier || '' }))),
     h('label', { style: 'margin-top:12px' }, 'Notes', h('textarea', { name: 'notes' }, p.notes || '')),
@@ -485,7 +478,6 @@ function viewStock(kind, params) {
   const extra = kind === 'in'
     ? h('div', { class: 'row' },
       h('label', {}, 'Supplier (optional)', h('input', { name: 'supplier', list: 'dl-sups' })),
-      h('label', {}, 'Unit cost EC$ (optional)', h('input', { name: 'unit_cost', inputmode: 'decimal', placeholder: '0.00' })),
       h('label', {}, 'Delivery slip / ref (optional)', h('input', { name: 'reference' })),
       datalist('dl-sups', META.suppliers.map((s) => s.name)))
     : null;
@@ -503,7 +495,7 @@ function viewStock(kind, params) {
         msg = `Moved ${d.qty} × ${part.part_code}. Now ${r.from_qty} on the old shelf, ${r.to_qty} on the new one.`;
       } else {
         const body = { part_id: part.part_id, location_id: d.location_id, qty: d.qty, note: d.note };
-        if (kind === 'in') Object.assign(body, { supplier: d.supplier, unit_cost: d.unit_cost, reference: d.reference });
+        if (kind === 'in') Object.assign(body, { supplier: d.supplier, reference: d.reference });
         const r = await api('/stock/' + kind, { method: 'POST', body });
         const code = META.locations.find((l) => String(l.location_id) === d.location_id)?.code;
         msg = `${kind === 'in' ? 'Added' : 'Took out'} ${d.qty} × ${part.part_code}. Shelf ${code} now has ${r.shelf_qty}.`;
@@ -548,10 +540,10 @@ async function viewShelf(id) {
   render(h('a', { class: 'back', href: '#/shelves' }, icon('back'), 'All shelves'),
     pageHead(`Shelf ${s.code}`, `${s.parts.length} part${s.parts.length === 1 ? '' : 's'}`),
     s.parts.length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price'), h('th', { class: 'num' }, 'Qty'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Name'), h('th', { class: 'num' }, 'Qty'))),
       h('tbody', {}, s.parts.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/part/' + p.part_id; } },
         h('td', {}, h('span', { class: 'code' }, p.part_code)), h('td', {}, p.name),
-        h('td', { class: 'num' }, fmtMoney(p.sell_price)), h('td', { class: 'num' }, p.qty))))))
+        h('td', { class: 'num' }, p.qty))))))
       : h('div', { class: 'card empty' }, 'Nothing on this shelf.'));
 }
 
