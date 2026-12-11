@@ -177,15 +177,29 @@ function partsTable(parts, { emptyText = 'No parts found.' } = {}) {
       h('th', { class: 'num hide-sm' }, 'Price'), h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Shelves'))),
     h('tbody', {}, parts.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/part/' + p.part_id; } },
       h('td', {}, h('span', { class: 'code' }, p.part_code), p.mfr_code ? h('div', { class: 'muted small' }, p.mfr_code) : null),
-      h('td', {}, p.name, p.category ? h('div', { class: 'muted small' }, p.category) : null),
+      h('td', {}, p.name, !p.active ? h('span', { class: 'pill zero', style: 'margin-left:6px' }, 'retired') : null,
+        p.category ? h('div', { class: 'muted small' }, p.category) : null),
       h('td', { class: 'hide-sm small' }, p.fitments.map(fitText).join(', ')),
       h('td', { class: 'num hide-sm' }, fmtMoney(p.sell_price)),
       h('td', { class: 'num' }, qtyPill(p)),
       h('td', {}, shelfPills(p.shelves)))))));
 }
 
+// Two-step buttons instead of browser pop-ups.
+function confirmButton(label, confirmLabel, cls, action) {
+  const b = h('button', { type: 'button', class: cls });
+  let armed = false;
+  b.textContent = label;
+  b.addEventListener('click', async () => {
+    if (!armed) { armed = true; b.textContent = confirmLabel; setTimeout(() => { armed = false; b.textContent = label; }, 4000); return; }
+    b.disabled = true;
+    try { await action(); } catch (err) { toast(err.message, 'err'); b.disabled = false; }
+  });
+  return b;
+}
+
 // ---------- views ----------
-const searchState = { q: '', make_id: '', model_id: '', year: '', in_stock: false };
+const searchState = { q: '', make_id: '', model_id: '', year: '', in_stock: false, retired: false };
 
 async function viewSearch() {
   const results = h('div', {}, h('div', { class: 'empty' }, 'Loading...'));
@@ -203,6 +217,7 @@ async function viewSearch() {
   const qInput = h('input', { type: 'search', name: 'q', value: searchState.q, placeholder: 'Part code, name or manufacturer code', autofocus: true });
   const yearInput = h('input', { type: 'number', name: 'year', min: 1950, max: 2100, value: searchState.year, placeholder: 'e.g. 2012' });
   const inStock = h('input', { type: 'checkbox', name: 'in_stock', checked: searchState.in_stock });
+  const retired = h('input', { type: 'checkbox', name: 'retired', checked: searchState.retired });
 
   let timer;
   async function run() {
@@ -211,9 +226,11 @@ async function viewSearch() {
     searchState.model_id = makeSel.value ? modelSel.value : '';
     searchState.year = makeSel.value ? yearInput.value : '';
     searchState.in_stock = inStock.checked;
+    searchState.retired = retired.checked;
     yearInput.disabled = !makeSel.value;
     try {
-      const parts = await api('/parts' + qs({ ...searchState, in_stock: searchState.in_stock ? 1 : '' }));
+      const { retired: showRetired, ...filters } = searchState;
+      const parts = await api('/parts' + qs({ ...filters, in_stock: filters.in_stock ? 1 : '', include_inactive: showRetired ? 1 : '' }));
       results.replaceChildren(
         h('p', { class: 'muted small' }, `${parts.length} part${parts.length === 1 ? '' : 's'}`),
         partsTable(parts, { emptyText: META.makes.length || searchState.q ? 'No parts match.' : 'No parts yet. Add one with "+ New part".' }));
@@ -225,6 +242,7 @@ async function viewSearch() {
   makeSel.addEventListener('change', () => { searchState.model_id = ''; fillModels(); run(); });
   modelSel.addEventListener('change', run);
   inStock.addEventListener('change', run);
+  retired.addEventListener('change', run);
 
   const stats = h('div', { class: 'stats' });
   render(
@@ -235,7 +253,9 @@ async function viewSearch() {
       h('label', {}, 'Make', makeSel),
       h('label', {}, 'Model ', h('span', { class: 'hint' }, '(optional)'), modelSel),
       h('label', { style: 'flex: 0 1 120px' }, 'Year ', h('span', { class: 'hint' }, '(optional)'), yearInput),
-      h('label', { class: 'check', style: 'flex: 0 0 auto; height: 40px' }, inStock, 'In stock only'))),
+      h('div', { style: 'flex: 0 0 auto; display:flex; flex-direction:column; gap:4px' },
+        h('label', { class: 'check' }, inStock, 'In stock only'),
+        h('label', { class: 'check' }, retired, 'Show retired')))),
     reorder,
     results);
   run();
@@ -267,9 +287,19 @@ async function viewPart(id) {
   render(
     h('a', { class: 'back', href: '#/' }, icon('back'), 'Search'),
     pageHead(h('span', {}, h('span', { class: 'code' }, p.part_code), ' · ', p.name,
-      !p.active ? h('span', { class: 'pill zero', style: 'margin-left:8px' }, 'inactive') : null),
+      !p.active ? h('span', { class: 'pill zero', style: 'margin-left:8px' }, 'retired') : null),
       p.fitments.length ? 'Fits ' + p.fitments.map(fitText).join(', ') : 'Fitment not set',
-      h('a', { class: 'btn secondary', href: `#/part/${p.part_id}/edit` }, icon('edit'), 'Edit')),
+      h('a', { class: 'btn secondary', href: `#/part/${p.part_id}/edit` }, icon('edit'), 'Edit'),
+      p.active
+        ? confirmButton('Delete', 'Tap again to delete', 'secondary', async () => {
+          const r = await api('/parts/' + p.part_id, { method: 'DELETE' });
+          if (r.deleted) { toast(`${p.part_code} deleted`); location.hash = '#/'; }
+          else { toast(`${p.part_code} has stock history, so it was retired: hidden from lists, history kept.`); viewPart(p.part_id); }
+        })
+        : confirmButton('Bring back', 'Tap again to bring back', '', async () => {
+          await api(`/parts/${p.part_id}/restore`, { method: 'POST' });
+          toast(`${p.part_code} is active again`); viewPart(p.part_id);
+        })),
     h('div', { class: 'card' },
       h('div', { class: 'facts' },
         h('div', {}, h('div', { class: 'label muted small' }, 'In stock'), h('div', { class: 'qty-big' }, p.qty)),
@@ -591,18 +621,6 @@ async function viewCount(id) {
     h('p', { class: 'muted small', style: 'margin-bottom:0' }, 'Counting the same part and shelf again replaces the earlier number. Enter 0 for a part that should be there but is not. Part not in the list? Add it under "+ New part" first.'));
   }
 
-  // Two-step buttons instead of browser pop-ups.
-  function confirmButton(label, confirmLabel, cls, action) {
-    const b = h('button', { type: 'button', class: cls });
-    let armed = false;
-    b.textContent = label;
-    b.addEventListener('click', async () => {
-      if (!armed) { armed = true; b.textContent = confirmLabel; setTimeout(() => { armed = false; b.textContent = label; }, 4000); return; }
-      b.disabled = true;
-      try { await action(); } catch (err) { toast(err.message, 'err'); b.disabled = false; }
-    });
-    return b;
-  }
 
   render(
     h('a', { class: 'back', href: '#/counts' }, icon('back'), 'All counts'),

@@ -313,6 +313,40 @@ function buildApi(pool) {
     res.json(rows[0]);
   });
 
+  // Delete a part. A part with stock history can't be erased (the history must stay true),
+  // so it is retired instead: hidden from lists and pickers, history kept, can be brought back.
+  r.delete('/parts/:id', async (req, res) => {
+    const id = int(req.params.id, 'id', { required: true });
+    const result = await tx(pool, async (db) => {
+      const part = await requirePart(db, id);
+      await db.query('SELECT 1 FROM parts WHERE part_id = $1 FOR UPDATE', [id]);
+      const { rows } = await db.query(
+        `SELECT (SELECT COALESCE(SUM(qty), 0) FROM stock_levels WHERE part_id = $1)::int AS qty,
+                (SELECT count(*) FROM stock_movements WHERE part_id = $1)::int
+                + (SELECT count(*) FROM stock_count_lines WHERE part_id = $1)::int AS history`, [id]);
+      const { qty, history } = rows[0];
+      if (qty > 0) {
+        throw new HttpError(409, `${part.part_code} still has ${qty} in stock. Take it out or count it to 0 first.`);
+      }
+      if (history > 0) {
+        await db.query('UPDATE parts SET active = false WHERE part_id = $1', [id]);
+        return { deleted: false, retired: true };
+      }
+      await db.query('DELETE FROM part_suppliers WHERE part_id = $1', [id]);
+      await db.query('DELETE FROM parts WHERE part_id = $1', [id]);
+      return { deleted: true, retired: false };
+    });
+    res.json(result);
+  });
+
+  // Bring a retired part back.
+  r.post('/parts/:id/restore', async (req, res) => {
+    const id = int(req.params.id, 'id', { required: true });
+    const { rowCount } = await pool.query('UPDATE parts SET active = true WHERE part_id = $1', [id]);
+    if (!rowCount) throw new HttpError(404, 'Part not found');
+    res.json({ ok: true });
+  });
+
   // ---------- stock movements ----------
   function movementBase(body) {
     return {

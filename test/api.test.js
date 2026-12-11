@@ -144,6 +144,26 @@ test('preset makes and part names, auto part codes, manufacturer code', async ()
   assert.equal(e.part_code, 'AF-T-1');
 });
 
+test('delete a part: erased if never used, retired if it has history, blocked while in stock', async () => {
+  const a1 = await shelf('A1');
+  const fresh = (await call('POST', '/parts', { name: 'Wiper blade' })).body;
+  assert.deepEqual((await call('DELETE', `/parts/${fresh.part_id}`)).body, { deleted: true, retired: false });
+  assert.equal((await call('GET', `/parts/${fresh.part_id}`)).status, 404);
+
+  const used = (await call('POST', '/parts', { name: 'Horn', fitments: [{ make: 'Kia' }] })).body;
+  await call('POST', '/stock/in', { part_id: used.part_id, location_id: a1, qty: 2 });
+  const blocked = await call('DELETE', `/parts/${used.part_id}`);
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.body.error, /still has 2 in stock/);
+  await call('POST', '/stock/out', { part_id: used.part_id, location_id: a1, qty: 2 });
+  assert.deepEqual((await call('DELETE', `/parts/${used.part_id}`)).body, { deleted: false, retired: true });
+  assert.equal((await call('GET', '/parts?q=Horn')).body.length, 0, 'retired parts are hidden');
+  assert.equal((await call('GET', '/parts?q=Horn&include_inactive=1')).body.length, 1);
+  assert.equal((await call('GET', `/movements?part_id=${used.part_id}`)).body.length, 2, 'history kept');
+  await call('POST', `/parts/${used.part_id}/restore`);
+  assert.equal((await call('GET', '/parts?q=Horn')).body.length, 1);
+});
+
 test('backup and restore round trip', async () => {
   const os = require('node:os');
   const path = require('node:path');
