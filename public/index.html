@@ -3,24 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f172a">
   <title>Parts Inventory</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#/">Parts Inventory</a>
-    <nav id="nav">
-      <a href="#/" data-nav="search">Search</a>
-      <a href="#/in" data-nav="in">Stock in</a>
-      <a href="#/out" data-nav="out">Stock out</a>
-      <a href="#/shelves" data-nav="shelves">Shelves</a>
-      <a href="#/counts" data-nav="counts">Counts</a>
-      <a href="#/history" data-nav="history">History</a>
-      <a href="#/part/new" data-nav="new" class="nav-add">+ New part</a>
-    </nav>
-  </header>
+  <div class="shell">
+    <aside class="side">
+      <a class="brand" href="#/"><span class="brand-mark" data-icon="box"></span>Parts Inventory</a>
+      <nav id="nav">
+        <a href="#/" data-nav="search"><span data-icon="search"></span>Find a part</a>
+        <a href="#/in" data-nav="in"><span data-icon="in"></span>Stock in</a>
+        <a href="#/out" data-nav="out"><span data-icon="out"></span>Stock out</a>
+        <a href="#/shelves" data-nav="shelves"><span data-icon="grid"></span>Shelves</a>
+        <a href="#/counts" data-nav="counts"><span data-icon="check"></span>Counts</a>
+        <a href="#/history" data-nav="history"><span data-icon="clock"></span>History</a>
+        <span class="sep"></span>
+        <a href="#/part/new" data-nav="new"><span data-icon="plus"></span>New part</a>
+      </nav>
+    </aside>
+    <main id="view"></main>
+  </div>
   <div id="toast" role="status" aria-live="polite"></div>
-  <main id="view"></main>
   <script src="app.js"></script>
 </body>
 </html>

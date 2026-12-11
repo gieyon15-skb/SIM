@@ -14,7 +14,8 @@ async function restore(pool, file) {
   await tx(pool, async (c) => {
     const used = await c.query('SELECT (SELECT count(*) FROM parts) + (SELECT count(*) FROM stock_movements) AS n');
     if (used.rows[0].n > 0) throw new Error('This database already has data. Restore only into an empty one.');
-    await c.query('DELETE FROM locations'); // remove the starting shelves; the backup has its own
+    // Remove the starting presets (shelves, makes, part names) for each table the backup holds.
+    for (const t of [...TABLES].reverse()) if (data.tables[t]) await c.query(`DELETE FROM ${t}`);
     for (const t of TABLES) {
       const rows = data.tables[t] || [];
       if (!rows.length) continue;

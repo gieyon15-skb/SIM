@@ -4,7 +4,9 @@ A stock manager for the car parts shop. It runs on one main PC that stays on, an
 
 What it does in this first version:
 
-- **Parts list** with code, name, category, supplier, cost, sell price (EC$, tax included), reorder level, and which vehicles it fits (make, optional model, optional years).
+- **Parts list** with name, manufacturer's code, category, supplier, cost, sell price (EC$, tax included), reorder level, and which vehicles it fits (make, optional model, optional years).
+- **Preset lists** so spelling stays consistent: about 40 common makes in a drop-down (a new make can still be added on purpose) and about 70 common part names to pick from while typing.
+- **Automatic part codes**: our shop code is built from the part name and first make, such as `AF-T-1` for the first Toyota air filter and `AF-T-2` for the next. It can be typed by hand instead. A new make or part name gets its own short code the first time it is used.
 - **Search** by code or name, and by make with model and year as optional filters.
 - **Stock in** (with optional supplier, unit cost, delivery slip), **stock out** (with optional note), and **move between shelves**.
 - **Stock by shelf** for shelves A1 to D3.
@@ -62,7 +64,7 @@ Double-click **`C:\SIM\Update.bat`** and say yes to the Administrator prompt. It
 
 ## First day: the opening count
 
-1. Add your parts under **+ New part**. The make, model, category and supplier boxes suggest what you typed before; new names are added as you go.
+1. Add your parts under **New part**: pick the part name and make, and the part code is filled in for you.
 2. Go to **Counts**, name it "Opening count", and press **Start a count**.
 3. Pick a shelf, find each part, type how many are there, and **Save line**. Several people can count different shelves at once from their own PCs or phones.
 4. When everything is counted, press **Post count** (tap twice). Stock is now set.

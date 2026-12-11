@@ -35,6 +35,54 @@ function likePattern(q) {
   return '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
 }
 
+// Short code from a name: "Ball joint" -> BJ, "Radiator" -> RA.
+function deriveCode(name, len = 3) {
+  const words = String(name).toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  if (!words.length) return 'X';
+  if (words.length === 1) return words[0].slice(0, 2);
+  return words.map((w) => w[0]).join('').slice(0, len);
+}
+
+// Make base unique in table.code by adding 2, 3, ... ('U' is kept for parts with no make).
+async function uniqueCode(db, table, base) {
+  for (let n = 1; ; n++) {
+    const c = n === 1 ? base : `${base}${n}`;
+    if (table === 'makes' && c === 'U') continue;
+    const { rowCount } = await db.query(`SELECT 1 FROM ${table} WHERE code = $1`, [c]);
+    if (!rowCount) return c;
+  }
+}
+
+async function ensureMake(db, name) {
+  const found = await db.query('SELECT make_id, code FROM makes WHERE name = $1', [name]);
+  if (found.rows[0]) return found.rows[0];
+  const code = await uniqueCode(db, 'makes', deriveCode(name, 2));
+  const { rows } = await db.query(
+    `INSERT INTO makes (name, code) VALUES ($1, $2)
+     ON CONFLICT (name) DO UPDATE SET name = makes.name RETURNING make_id, code`, [name, code]);
+  return rows[0];
+}
+
+async function ensurePartType(db, name) {
+  const found = await db.query('SELECT part_type_id, name, code FROM part_types WHERE name = $1', [name]);
+  if (found.rows[0]) return found.rows[0];
+  const code = await uniqueCode(db, 'part_types', deriveCode(name, 3));
+  const { rows } = await db.query(
+    `INSERT INTO part_types (name, code) VALUES ($1, $2)
+     ON CONFLICT (name) DO UPDATE SET name = part_types.name RETURNING part_type_id, name, code`, [name, code]);
+  return rows[0];
+}
+
+// Next free local code for a type and make: AF-T-1, AF-T-2, ...
+async function nextPartCode(db, typeCode, makeCode) {
+  const prefix = `${typeCode}-${makeCode || 'U'}`.toUpperCase();
+  await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [prefix]); // two PCs never get the same number
+  const { rows } = await db.query(
+    `SELECT COALESCE(MAX((regexp_match(part_code::text, '^' || $1 || '-([0-9]+)$', 'i'))[1]::int), 0) + 1 AS n
+     FROM parts WHERE part_code ILIKE $1 || '-%'`, [prefix]);
+  return `${prefix}-${rows[0].n}`;
+}
+
 // Find or create by case-insensitive name; returns the id.
 async function upsertName(db, table, idCol, name, extra = {}) {
   const cols = ['name', ...Object.keys(extra)];
@@ -65,7 +113,7 @@ async function shelfQty(db, partId, locationId) {
 }
 
 const PART_SELECT = `
-  SELECT p.part_id, p.part_code, p.name, p.cost_price, p.sell_price, p.reorder_level,
+  SELECT p.part_id, p.part_code, p.mfr_code, p.name, p.cost_price, p.sell_price, p.reorder_level,
          p.notes, p.active, c.name AS category, sup.name AS preferred_supplier,
          COALESCE(st.qty, 0) AS qty,
          COALESCE(st.shelves, '[]') AS shelves,
@@ -94,19 +142,31 @@ function buildApi(pool) {
     res.json({ ok: true });
   });
 
+  // Numbers for the home screen.
+  r.get('/stats', async (_req, res) => {
+    const { rows } = await pool.query(`
+      SELECT (SELECT count(*) FROM parts WHERE active)::int AS parts,
+             (SELECT COALESCE(sum(qty), 0) FROM stock_levels)::int AS units,
+             (SELECT count(*) FROM part_totals WHERE reorder_level > 0 AND qty <= reorder_level)::int AS to_reorder,
+             (SELECT count(DISTINCT location_id) FROM stock_levels WHERE qty > 0)::int AS shelves_used,
+             (SELECT count(*) FROM stock_counts WHERE posted_at IS NULL)::int AS open_counts`);
+    res.json(rows[0]);
+  });
+
   // Lists for drop-downs.
   r.get('/meta', async (_req, res) => {
-    const [locations, makes, models, categories, suppliers] = await Promise.all([
+    const [locations, makes, models, categories, suppliers, partTypes] = await Promise.all([
       pool.query('SELECT location_id, code, description FROM locations WHERE active ORDER BY code'),
-      pool.query('SELECT make_id, name FROM makes ORDER BY name'),
+      pool.query('SELECT make_id, name, code FROM makes ORDER BY name'),
       pool.query('SELECT model_id, make_id, name FROM models ORDER BY name'),
       pool.query('SELECT category_id, name FROM categories ORDER BY name'),
       pool.query('SELECT supplier_id, name FROM suppliers WHERE active ORDER BY name'),
+      pool.query('SELECT part_type_id, name, code FROM part_types ORDER BY name'),
     ]);
     res.json({
       currency: 'XCD',
       locations: locations.rows, makes: makes.rows, models: models.rows,
-      categories: categories.rows, suppliers: suppliers.rows,
+      categories: categories.rows, suppliers: suppliers.rows, part_types: partTypes.rows,
     });
   });
 
@@ -129,7 +189,7 @@ function buildApi(pool) {
     if (!includeInactive) where.push('p.active');
     if (q) {
       const pat = p(likePattern(q));
-      where.push(`(p.part_code ILIKE ${pat} OR p.name ILIKE ${pat} OR p.notes ILIKE ${pat})`);
+      where.push(`(p.part_code ILIKE ${pat} OR p.mfr_code ILIKE ${pat} OR p.name ILIKE ${pat} OR p.notes ILIKE ${pat})`);
     }
     if (makeId) {
       const conds = [`f.make_id = ${p(makeId)}`];
@@ -151,6 +211,21 @@ function buildApi(pool) {
     res.json(rows);
   });
 
+  // Preview of the code a new part would get (the real one is fixed when it is saved).
+  r.get('/parts/next-code', async (req, res) => {
+    const name = str(req.query.name);
+    const make = str(req.query.make);
+    if (!name) return res.json({ code: null });
+    const result = await tx(pool, async (db) => {
+      const t = await db.query('SELECT code FROM part_types WHERE name = $1', [name]);
+      const m = make ? await db.query('SELECT code FROM makes WHERE name = $1', [make]) : { rows: [] };
+      const typeCode = t.rows[0] ? t.rows[0].code : deriveCode(name, 3);
+      const makeCode = m.rows[0] ? m.rows[0].code : (make ? deriveCode(make, 2) : null);
+      return nextPartCode(db, typeCode, makeCode);
+    });
+    res.json({ code: result });
+  });
+
   r.get('/parts/:id', async (req, res) => {
     const id = int(req.params.id, 'id', { required: true });
     const { rows } = await pool.query(`${PART_SELECT} WHERE p.part_id = $1`, [id]);
@@ -159,10 +234,10 @@ function buildApi(pool) {
   });
 
   async function savePart(db, body, partId) {
-    const code = str(body.part_code);
+    let code = str(body.part_code);
     const name = str(body.name);
-    if (!code) throw bad('Part code is required');
-    if (!name) throw bad('Name is required');
+    if (!name) throw bad('Part name is required');
+    const mfrCode = str(body.mfr_code);
     const cost = money(body.cost_price, 'Cost price');
     const sell = money(body.sell_price, 'Sell price');
     const reorder = int(body.reorder_level, 'Reorder level', { min: 0 }) ?? 0;
@@ -172,9 +247,11 @@ function buildApi(pool) {
     const supName = str(body.preferred_supplier);
     const categoryId = catName ? await upsertName(db, 'categories', 'category_id', catName) : null;
     const supplierId = supName ? await upsertName(db, 'suppliers', 'supplier_id', supName) : null;
+    const type = await ensurePartType(db, name);
 
     const fitments = Array.isArray(body.fitments) ? body.fitments : [];
     const resolved = [];
+    let firstMakeCode = null;
     for (const f of fitments) {
       const make = str(f.make);
       if (!make) continue; // blank rows from the form
@@ -182,9 +259,15 @@ function buildApi(pool) {
       const yf = int(f.year_from, 'Year from', { min: 1950, max: 2100 });
       const yt = int(f.year_to, 'Year to', { min: 1950, max: 2100 });
       if (yf && yt && yt < yf) throw bad(`Years for ${make} ${model || ''} are backwards`);
-      const makeId = await upsertName(db, 'makes', 'make_id', make);
-      const modelId = model ? await upsertName(db, 'models', 'model_id', model, { make_id: makeId }) : null;
-      resolved.push([makeId, modelId, yf, yt]);
+      const mk = await ensureMake(db, make);
+      firstMakeCode = firstMakeCode || mk.code;
+      const modelId = model ? await upsertName(db, 'models', 'model_id', model, { make_id: mk.make_id }) : null;
+      resolved.push([mk.make_id, modelId, yf, yt]);
+    }
+    // No code typed in: build one from the part name and the first make, e.g. AF-T-3.
+    if (!code) {
+      if (partId) throw bad('Part code is required');
+      code = await nextPartCode(db, type.code, firstMakeCode);
     }
 
     let id = partId;
@@ -192,16 +275,17 @@ function buildApi(pool) {
       if (id) {
         const { rowCount } = await db.query(
           `UPDATE parts SET part_code=$1, name=$2, category_id=$3, cost_price=$4, sell_price=$5,
-             reorder_level=$6, preferred_supplier_id=$7, notes=$8, active=$9 WHERE part_id=$10`,
-          [code, name, categoryId, cost, sell, reorder, supplierId, notes, active, id]);
+             reorder_level=$6, preferred_supplier_id=$7, notes=$8, active=$9, part_type_id=$10, mfr_code=$11
+           WHERE part_id=$12`,
+          [code, type.name, categoryId, cost, sell, reorder, supplierId, notes, active, type.part_type_id, mfrCode, id]);
         if (!rowCount) throw new HttpError(404, 'Part not found');
         await db.query('DELETE FROM part_fitments WHERE part_id = $1', [id]);
       } else {
         const { rows } = await db.query(
           `INSERT INTO parts (part_code, name, category_id, cost_price, sell_price, reorder_level,
-             preferred_supplier_id, notes, active)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING part_id`,
-          [code, name, categoryId, cost, sell, reorder, supplierId, notes, active]);
+             preferred_supplier_id, notes, active, part_type_id, mfr_code)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING part_id`,
+          [code, type.name, categoryId, cost, sell, reorder, supplierId, notes, active, type.part_type_id, mfrCode]);
         id = rows[0].part_id;
       }
     } catch (err) {

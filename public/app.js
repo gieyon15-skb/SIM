@@ -4,6 +4,7 @@
 // ---------- tiny helpers ----------
 const $view = document.getElementById('view');
 let META = null;
+const render = (...kids) => $view.replaceChildren(...kids.filter((k) => k !== null && k !== undefined && k !== false && k !== ''));
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -20,6 +21,34 @@ function h(tag, attrs, ...kids) {
     el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   }
   return el;
+}
+
+const ICONS = {
+  box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  in: '<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v3h16v-3"/>',
+  out: '<path d="M12 15V3m0 0L8 7m4-4 4 4"/><path d="M4 17v3h16v-3"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  check: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  move: '<path d="M7 7h13m0 0-4-4m4 4-4 4M17 17H4m0 0 4-4m-4 4 4 4"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
+  wand: '<path d="M15 4V2m0 14v-2M8 9H6m16 0h-2m-2.8-4.2 1.4-1.4M12.8 13.2l-1.4 1.4M3 21l9-9"/>',
+};
+function icon(name) {
+  const span = document.createElement('span');
+  span.style.display = 'inline-flex';
+  span.innerHTML = `<svg class="i" viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
+  return span;
+}
+document.querySelectorAll('[data-icon]').forEach((el) => el.replaceChildren(icon(el.dataset.icon)));
+
+function pageHead(title, sub, ...actions) {
+  return h('div', { class: 'page-head' },
+    h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'sub' }, sub) : null),
+    actions.length ? h('div', { class: 'actions', style: 'margin:0' }, actions) : null);
 }
 
 async function api(path, opts = {}) {
@@ -98,7 +127,8 @@ function partPicker({ onPick, initialId, autofocus = true, label = 'Part' }) {
     list.replaceChildren(...results.map((p, i) => h('div', {
       class: i === hi ? 'hi' : '',
       onmousedown: (e) => { e.preventDefault(); choose(p); },
-    }, h('strong', {}, p.part_code), ' ', p.name, ' ', h('span', { class: 'muted small' }, `(${p.qty} in stock)`))));
+    }, h('span', { class: 'code' }, p.part_code), ' ', p.name, ' ',
+      h('span', { class: 'muted small' }, [p.fitments.map(fitText).join(', '), `${p.qty} in stock`].filter(Boolean).join(' · ')))));
     list.hidden = !results.length;
   }
   function choose(p) {
@@ -146,7 +176,7 @@ function partsTable(parts, { emptyText = 'No parts found.' } = {}) {
       h('th', {}, 'Code'), h('th', {}, 'Name'), h('th', { class: 'hide-sm' }, 'Fits'),
       h('th', { class: 'num hide-sm' }, 'Price'), h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Shelves'))),
     h('tbody', {}, parts.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/part/' + p.part_id; } },
-      h('td', {}, h('strong', {}, p.part_code)),
+      h('td', {}, h('span', { class: 'code' }, p.part_code), p.mfr_code ? h('div', { class: 'muted small' }, p.mfr_code) : null),
       h('td', {}, p.name, p.category ? h('div', { class: 'muted small' }, p.category) : null),
       h('td', { class: 'hide-sm small' }, p.fitments.map(fitText).join(', ')),
       h('td', { class: 'num hide-sm' }, fmtMoney(p.sell_price)),
@@ -170,7 +200,7 @@ async function viewSearch() {
     modelSel.disabled = !makeSel.value;
   }
   fillModels();
-  const qInput = h('input', { type: 'search', name: 'q', value: searchState.q, placeholder: 'Code or name', autofocus: true });
+  const qInput = h('input', { type: 'search', name: 'q', value: searchState.q, placeholder: 'Part code, name or manufacturer code', autofocus: true });
   const yearInput = h('input', { type: 'number', name: 'year', min: 1950, max: 2100, value: searchState.year, placeholder: 'e.g. 2012' });
   const inStock = h('input', { type: 'checkbox', name: 'in_stock', checked: searchState.in_stock });
 
@@ -196,51 +226,67 @@ async function viewSearch() {
   modelSel.addEventListener('change', run);
   inStock.addEventListener('change', run);
 
-  $view.replaceChildren(
-    h('h1', {}, 'Find a part'),
+  const stats = h('div', { class: 'stats' });
+  render(
+    pageHead('Find a part', null, h('a', { class: 'btn', href: '#/part/new' }, icon('plus'), 'New part')),
+    stats,
     h('div', { class: 'card' }, h('div', { class: 'row' },
-      h('label', {}, 'Search', qInput),
+      h('label', { style: 'flex: 2 1 260px' }, 'Search', h('div', { class: 'search-box', style: 'margin-top:5px' }, icon('search'), qInput)),
       h('label', {}, 'Make', makeSel),
-      h('label', {}, 'Model (optional)', modelSel),
-      h('label', { style: 'flex: 0 1 120px' }, 'Year (optional)', yearInput),
-      h('label', { class: 'check', style: 'flex: 0 0 auto; padding-bottom: 8px' }, inStock, 'In stock only'))),
+      h('label', {}, 'Model ', h('span', { class: 'hint' }, '(optional)'), modelSel),
+      h('label', { style: 'flex: 0 1 120px' }, 'Year ', h('span', { class: 'hint' }, '(optional)'), yearInput),
+      h('label', { class: 'check', style: 'flex: 0 0 auto; height: 40px' }, inStock, 'In stock only'))),
     reorder,
     results);
   run();
+
+  api('/stats').then((st) => {
+    const tile = (label, value, extra = {}) => h(extra.href ? 'a' : 'div', { class: 'stat ' + (extra.cls || ''), href: extra.href },
+      h('div', { class: 'label' }, label), h('div', { class: 'value' }, value));
+    stats.replaceChildren(
+      tile('Parts', st.parts),
+      tile('Units in stock', st.units),
+      tile('To reorder', st.to_reorder, { cls: st.to_reorder ? 'warn' : '' }),
+      tile('Shelves in use', `${st.shelves_used} / ${META.locations.length}`, { href: '#/shelves' }));
+  }).catch(() => {});
 
   // Parts at or below their reorder level.
   api('/parts?low=1').then((low) => {
     if (!low.length) return;
     reorder.replaceChildren(h('div', { class: 'card' },
-      h('h2', { style: 'margin-top:0' }, `Parts to reorder (${low.length})`),
-      h('div', {}, low.map((p) => h('a', { href: '#/part/' + p.part_id, class: 'pill low', style: 'text-decoration:none' },
-        `${p.part_code} ${p.name}: ${p.qty} left (reorder at ${p.reorder_level})`)))));
+      h('div', { class: 'section-title' }, `Parts to reorder (${low.length})`),
+      h('div', { class: 'reorder-list' }, low.map((p) => h('a', { href: '#/part/' + p.part_id, class: 'pill low' },
+        `${p.part_code} · ${p.name}: ${p.qty} left (reorder at ${p.reorder_level})`)))));
   }).catch(() => {});
 }
 
 async function viewPart(id) {
   const p = await api('/parts/' + id);
   const moves = await api('/movements' + qs({ part_id: id, limit: 50 }));
-  $view.replaceChildren(
-    h('h1', {}, `${p.part_code} - ${p.name}`, !p.active ? h('span', { class: 'pill zero' }, 'inactive') : null),
+  const fact = (label, val) => h('div', {}, h('div', { class: 'label' }, label), h('div', { class: 'val' }, val));
+  render(
+    h('a', { class: 'back', href: '#/' }, icon('back'), 'Search'),
+    pageHead(h('span', {}, h('span', { class: 'code' }, p.part_code), ' · ', p.name,
+      !p.active ? h('span', { class: 'pill zero', style: 'margin-left:8px' }, 'inactive') : null),
+      p.fitments.length ? 'Fits ' + p.fitments.map(fitText).join(', ') : 'Fitment not set',
+      h('a', { class: 'btn secondary', href: `#/part/${p.part_id}/edit` }, icon('edit'), 'Edit')),
     h('div', { class: 'card' },
-      h('div', { class: 'row', style: 'align-items:flex-start; gap:30px' },
-        h('div', {}, h('div', { class: 'muted small' }, 'In stock'), h('div', { class: 'qty-big' }, p.qty)),
-        h('div', {}, h('div', { class: 'muted small' }, 'By shelf'), shelfPills(p.shelves)),
-        h('div', {}, h('div', { class: 'muted small' }, 'Sell price (tax incl.)'), fmtMoney(p.sell_price) || '-'),
-        h('div', {}, h('div', { class: 'muted small' }, 'Cost'), fmtMoney(p.cost_price) || '-'),
-        h('div', {}, h('div', { class: 'muted small' }, 'Reorder at'), p.reorder_level || '-')),
+      h('div', { class: 'facts' },
+        h('div', {}, h('div', { class: 'label muted small' }, 'In stock'), h('div', { class: 'qty-big' }, p.qty)),
+        fact('By shelf', shelfPills(p.shelves)),
+        fact('Sell price (tax incl.)', fmtMoney(p.sell_price) || '-'),
+        fact('Cost', fmtMoney(p.cost_price) || '-'),
+        fact('Reorder at', p.reorder_level || '-')),
       h('div', { class: 'actions' },
-        h('a', { class: 'btn', href: `#/in?part=${p.part_id}` }, 'Stock in'),
-        h('a', { class: 'btn', href: `#/out?part=${p.part_id}` }, 'Stock out'),
-        h('a', { class: 'btn secondary', href: `#/move?part=${p.part_id}` }, 'Move shelf'),
-        h('a', { class: 'btn secondary', href: `#/part/${p.part_id}/edit` }, 'Edit'))),
-    h('div', { class: 'card' },
-      h('div', {}, h('span', { class: 'muted small' }, 'Fits: '), p.fitments.length ? p.fitments.map((f) => h('span', { class: 'pill' }, fitText(f))) : h('span', { class: 'muted' }, 'not set')),
-      p.category ? h('div', {}, h('span', { class: 'muted small' }, 'Category: '), p.category) : null,
-      p.preferred_supplier ? h('div', {}, h('span', { class: 'muted small' }, 'Supplier: '), p.preferred_supplier) : null,
-      p.notes ? h('div', {}, h('span', { class: 'muted small' }, 'Notes: '), p.notes) : null),
-    h('h2', {}, 'History'),
+        h('a', { class: 'btn', href: `#/in?part=${p.part_id}` }, icon('in'), 'Stock in'),
+        h('a', { class: 'btn', href: `#/out?part=${p.part_id}` }, icon('out'), 'Stock out'),
+        h('a', { class: 'btn secondary', href: `#/move?part=${p.part_id}` }, icon('move'), 'Move shelf'))),
+    h('div', { class: 'card' }, h('div', { class: 'facts' },
+      fact("Manufacturer's code", p.mfr_code || '-'),
+      fact('Category', p.category || '-'),
+      fact('Supplier', p.preferred_supplier || '-'),
+      p.notes ? fact('Notes', p.notes) : null)),
+    h('div', { class: 'section-title' }, 'History'),
     movementsTable(moves, { showPart: false }));
 }
 
@@ -252,7 +298,7 @@ function movementsTable(moves, { showPart = true } = {}) {
       h('th', {}, 'Type'), h('th', {}, 'Shelf'), h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Details'))),
     h('tbody', {}, moves.map((m) => h('tr', {},
       h('td', { class: 'small' }, fmtDate(m.occurred_at)),
-      showPart ? h('td', {}, h('a', { href: '#/part/' + m.part_id }, m.part_code), ' ', h('span', { class: 'small muted' }, m.part_name)) : null,
+      showPart ? h('td', {}, h('a', { class: 'code', href: '#/part/' + m.part_id }, m.part_code), ' ', h('span', { class: 'small muted' }, m.part_name)) : null,
       h('td', {}, TYPE_LABEL[m.movement_type] || m.movement_type),
       h('td', {}, m.location),
       h('td', { class: 'num ' + (m.qty_change > 0 ? 'pos' : 'neg') }, (m.qty_change > 0 ? '+' : '') + m.qty_change),
@@ -266,70 +312,125 @@ function movementsTable(moves, { showPart = true } = {}) {
 
 async function viewPartForm(id) {
   const p = id ? await api('/parts/' + id) : { fitments: [], active: true, reorder_level: 0 };
+  const makeNames = META.makes.map((m) => m.name);
   const fitWrap = h('div');
+
+  // Make: pick from the preset list. "Other make" opens a box to add a new one on purpose.
+  function makeField(value) {
+    const known = !value || makeNames.some((n) => n.toLowerCase() === value.toLowerCase());
+    const sel = h('select', { 'aria-label': 'Make' },
+      h('option', { value: '' }, 'Pick make'),
+      META.makes.map((m) => h('option', { value: m.name, selected: !!(known && value && m.name.toLowerCase() === value.toLowerCase()) }, m.name)),
+      h('option', { value: '__other' }, 'Other make...'));
+    const other = h('input', { placeholder: 'New make name', value: known ? '' : value, hidden: known });
+    if (!known) sel.value = '__other';
+    const wrap = h('div', { class: 'fit-make' }, sel, other);
+    wrap.getValue = () => (sel.value === '__other' ? other.value.trim() : sel.value);
+    sel.addEventListener('change', () => { other.hidden = sel.value !== '__other'; if (!other.hidden) other.focus(); wrap.dispatchEvent(new Event('makechange', { bubbles: true })); });
+    other.addEventListener('input', () => wrap.dispatchEvent(new Event('makechange', { bubbles: true })));
+    return wrap;
+  }
+
   function fitRow(f = {}) {
-    const make = h('input', { list: 'dl-makes', placeholder: 'Make (e.g. Toyota)', value: f.make || '', 'data-k': 'make' });
-    const model = h('input', { list: 'dl-models', placeholder: 'Model (optional)', value: f.model || '', 'data-k': 'model' });
-    const row = h('div', { class: 'fit-row' }, make, model,
-      h('input', { type: 'number', min: 1950, max: 2100, placeholder: 'Year from', value: f.year_from || '', 'data-k': 'year_from' }),
-      h('input', { type: 'number', min: 1950, max: 2100, placeholder: 'Year to', value: f.year_to || '', 'data-k': 'year_to' }),
-      h('button', { type: 'button', class: 'secondary small', onclick: () => row.remove(), title: 'Remove' }, 'Remove'));
-    // Suggest models for the typed make.
-    const update = () => {
-      const mk = META.makes.find((m) => m.name.toLowerCase() === make.value.trim().toLowerCase());
-      const names = mk ? META.models.filter((m) => m.make_id === mk.make_id).map((m) => m.name) : [];
-      const id2 = 'dl-models-' + Math.random().toString(36).slice(2);
-      row.querySelector('datalist')?.remove();
-      row.append(datalist(id2, names));
-      model.setAttribute('list', id2);
+    const make = makeField(f.make || '');
+    const listId = 'dl-models-' + Math.random().toString(36).slice(2);
+    const model = h('input', { list: listId, placeholder: 'Any model', value: f.model || '', 'data-k': 'model' });
+    const dl = h('datalist', { id: listId });
+    const fillModels = () => {
+      const mk = META.makes.find((m) => m.name.toLowerCase() === make.getValue().toLowerCase());
+      dl.replaceChildren(...(mk ? META.models.filter((m) => m.make_id === mk.make_id) : []).map((m) => h('option', { value: m.name })));
     };
-    make.addEventListener('change', update);
-    update();
+    make.addEventListener('makechange', fillModels);
+    fillModels();
+    const row = h('div', { class: 'fit-row' }, make, model,
+      h('input', { type: 'number', min: 1950, max: 2100, placeholder: 'From', value: f.year_from || '', 'data-k': 'year_from' }),
+      h('input', { type: 'number', min: 1950, max: 2100, placeholder: 'To', value: f.year_to || '', 'data-k': 'year_to' }),
+      h('button', { type: 'button', class: 'ghost small', title: 'Remove this vehicle', onclick: () => { row.remove(); updateCode(); } }, '✕'),
+      dl);
+    row.getFitment = () => ({ make: make.getValue(), ...Object.fromEntries([...row.querySelectorAll('[data-k]')].map((i) => [i.dataset.k, i.value])) });
     return row;
   }
   (p.fitments.length ? p.fitments : [{}]).forEach((f) => fitWrap.append(fitRow(f)));
 
-  const form = h('form', { class: 'card', onsubmit: async (e) => {
+  // Part code: made automatically for new parts (e.g. AF-T-3); can be typed instead.
+  const nameInput = h('input', { name: 'name', list: 'dl-types', required: true, value: p.name || '', placeholder: 'Start typing, e.g. Air filter', autofocus: !id, autocomplete: 'off' });
+  const codeInput = h('input', { name: 'part_code', value: p.part_code || '', placeholder: 'e.g. AF-T-1', hidden: !id, autocomplete: 'off' });
+  const chip = h('span', { class: 'code-chip' }, '...');
+  const chipNote = h('span', { class: 'muted small' }, 'made automatically from the part name and first make');
+  const ownBtn = h('button', { type: 'button', class: 'ghost small', onclick: () => {
+    codeInput.hidden = false; preview.hidden = true; codeInput.focus();
+  } }, 'Type my own');
+  const preview = h('div', { class: 'code-preview', hidden: !!id }, chip, chipNote, ownBtn);
+  let codeTimer;
+  function updateCode() {
+    if (id || !codeInput.hidden) return;
+    clearTimeout(codeTimer);
+    codeTimer = setTimeout(async () => {
+      const name = nameInput.value.trim();
+      if (!name) { chip.textContent = '—'; return; }
+      const firstMake = [...fitWrap.querySelectorAll('.fit-row')].map((r) => r.getFitment().make).find(Boolean) || '';
+      try { chip.textContent = (await api('/parts/next-code' + qs({ name, make: firstMake }))).code; } catch { chip.textContent = '?'; }
+    }, 200);
+  }
+  nameInput.addEventListener('input', updateCode);
+  fitWrap.addEventListener('makechange', updateCode);
+  updateCode();
+
+  const form = h('form', { onsubmit: async (e) => {
     e.preventDefault();
     const d = formData(form);
+    const fitments = [...fitWrap.querySelectorAll('.fit-row')].map((r) => r.getFitment());
+    const newMakes = fitments.map((f) => f.make).filter((m) => m && !makeNames.some((n) => n.toLowerCase() === m.toLowerCase()));
     const body = {
-      part_code: d.part_code, name: d.name, category: d.category, preferred_supplier: d.preferred_supplier,
+      part_code: codeInput.hidden ? '' : codeInput.value, name: d.name, mfr_code: d.mfr_code,
+      category: d.category, preferred_supplier: d.preferred_supplier,
       cost_price: d.cost_price, sell_price: d.sell_price, reorder_level: d.reorder_level, notes: d.notes,
-      active: form.querySelector('[name=active]').checked,
-      fitments: [...fitWrap.querySelectorAll('.fit-row')].map((r) => Object.fromEntries(
-        [...r.querySelectorAll('[data-k]')].map((i) => [i.dataset.k, i.value]))),
+      active: form.querySelector('[name=active]').checked, fitments,
     };
     try {
       const saved = await api(id ? '/parts/' + id : '/parts', { method: id ? 'PUT' : 'POST', body });
       await loadMeta();
-      toast(id ? 'Part saved' : 'Part added');
+      toast((id ? 'Saved ' : 'Added ') + saved.part_code + (newMakes.length ? ` (new make added: ${newMakes.join(', ')})` : ''));
       location.hash = '#/part/' + saved.part_id;
     } catch (err) { toast(err.message, 'err'); }
   } },
+  h('div', { class: 'card' },
+    h('div', { class: 'section-title' }, 'The part'),
     h('div', { class: 'row' },
-      h('label', {}, 'Part code *', h('input', { name: 'part_code', required: true, value: p.part_code || '', autofocus: !id })),
-      h('label', { style: 'flex: 2 1 260px' }, 'Name *', h('input', { name: 'name', required: true, value: p.name || '' }))),
+      h('label', { style: 'flex: 2 1 260px' }, 'Part name *', nameInput),
+      h('label', {}, "Manufacturer's code ", h('span', { class: 'hint' }, '(on the box)'), h('input', { name: 'mfr_code', value: p.mfr_code || '', autocomplete: 'off' }))),
     h('div', { class: 'row' },
-      h('label', {}, 'Category', h('input', { name: 'category', list: 'dl-cats', value: p.category || '' })),
-      h('label', {}, 'Supplier', h('input', { name: 'preferred_supplier', list: 'dl-sups', value: p.preferred_supplier || '' }))),
+      h('div', { class: 'field' }, h('label', {}, 'Part code ', h('span', { class: 'hint' }, '(our shop code, used to search)')), preview, codeInput))),
+  h('div', { class: 'card' },
+    h('div', { class: 'section-title' }, 'Fits these vehicles'),
+    h('p', { class: 'muted small', style: 'margin-top:-6px' }, 'Leave model or years blank if it fits all of them.'),
+    h('div', { class: 'fit-head' }, h('span', {}, 'Make'), h('span', {}, 'Model'), h('span', {}, 'Year from'), h('span', {}, 'Year to'), h('span')),
+    fitWrap,
+    h('button', { type: 'button', class: 'secondary small', onclick: () => fitWrap.append(fitRow()) }, icon('plus'), 'Add another vehicle')),
+  h('div', { class: 'card' },
+    h('div', { class: 'section-title' }, 'Price and stock'),
     h('div', { class: 'row' },
       h('label', {}, 'Cost price (EC$)', h('input', { name: 'cost_price', inputmode: 'decimal', value: p.cost_price || '', placeholder: '0.00' })),
       h('label', {}, 'Sell price, tax incl. (EC$)', h('input', { name: 'sell_price', inputmode: 'decimal', value: p.sell_price || '', placeholder: '0.00' })),
-      h('label', {}, 'Reorder when at or below', h('input', { name: 'reorder_level', type: 'number', min: 0, value: p.reorder_level ?? 0 }))),
-    h('h2', {}, 'Fits'),
-    h('p', { class: 'muted small' }, 'Leave model or years blank if it fits all of them.'),
-    fitWrap,
-    h('button', { type: 'button', class: 'secondary small', onclick: () => fitWrap.append(fitRow()) }, '+ Add another vehicle'),
+      h('label', {}, 'Reorder when at or below', h('input', { name: 'reorder_level', type: 'number', min: 0, value: p.reorder_level ?? 0 })))),
+  h('div', { class: 'card' },
+    h('div', { class: 'section-title' }, 'More'),
+    h('div', { class: 'row' },
+      h('label', {}, 'Category ', h('span', { class: 'hint' }, '(optional)'), h('input', { name: 'category', list: 'dl-cats', value: p.category || '' })),
+      h('label', {}, 'Supplier ', h('span', { class: 'hint' }, '(optional)'), h('input', { name: 'preferred_supplier', list: 'dl-sups', value: p.preferred_supplier || '' }))),
     h('label', { style: 'margin-top:12px' }, 'Notes', h('textarea', { name: 'notes' }, p.notes || '')),
-    h('label', { class: 'check', style: 'margin-top:8px' }, h('input', { type: 'checkbox', name: 'active', checked: p.active }), 'Active (untick to hide a part you no longer stock)'),
-    h('div', { class: 'actions' },
-      h('button', { type: 'submit' }, id ? 'Save' : 'Add part'),
-      h('a', { class: 'btn secondary', href: id ? '#/part/' + id : '#/' }, 'Cancel')),
-    datalist('dl-makes', META.makes.map((m) => m.name)),
-    datalist('dl-cats', META.categories.map((c) => c.name)),
-    datalist('dl-sups', META.suppliers.map((s) => s.name)));
+    h('label', { class: 'check', style: 'margin-top:12px' }, h('input', { type: 'checkbox', name: 'active', checked: p.active }), 'Active (untick to hide a part you no longer stock)')),
+  h('div', { class: 'actions' },
+    h('button', { type: 'submit' }, id ? 'Save changes' : 'Add part'),
+    h('a', { class: 'btn secondary', href: id ? '#/part/' + id : '#/' }, 'Cancel')),
+  datalist('dl-types', META.part_types.map((t) => t.name)),
+  datalist('dl-cats', META.categories.map((c) => c.name)),
+  datalist('dl-sups', META.suppliers.map((s) => s.name)));
 
-  $view.replaceChildren(h('h1', {}, id ? `Edit ${p.part_code}` : 'New part'), form);
+  render(
+    id ? h('a', { class: 'back', href: '#/part/' + id }, icon('back'), p.part_code) : '',
+    pageHead(id ? `Edit ${p.part_code}` : 'New part', id ? null : 'Pick from the list or type your own. The part code is filled in for you.'),
+    form);
 }
 
 // Stock in / out / move share one layout.
@@ -388,34 +489,35 @@ function viewStock(kind, params) {
   h('div', { class: 'row' }, picker.el, ...fields),
   extra,
   h('label', { style: 'margin-top:10px' }, kind === 'out' ? 'Note (optional, e.g. who it was for)' : 'Note (optional)', h('input', { name: 'note' })),
-  h('div', { class: 'actions' }, h('button', { type: 'submit' }, titles[kind])));
+  h('div', { class: 'actions' }, h('button', { type: 'submit' }, icon(kind === 'move' ? 'move' : kind), titles[kind])));
 
   const recentWrap = h('div');
   async function recent() {
     const type = { in: 'in', out: 'out', move: 'transfer' }[kind];
     const all = await api('/movements?limit=100');
-    recentWrap.replaceChildren(h('h2', {}, 'Recent'), movementsTable(all.filter((m) => m.movement_type === type).slice(0, 15)));
+    recentWrap.replaceChildren(h('div', { class: 'section-title' }, 'Recent'), movementsTable(all.filter((m) => m.movement_type === type).slice(0, 15)));
   }
-  $view.replaceChildren(h('h1', {}, titles[kind]), form, recentWrap);
+  const subs = { in: 'Parts arriving: pick the part, the shelf it goes on and how many.', out: 'Parts leaving: pick the part and the shelf it comes off.', move: 'Move units from one shelf to another.' };
+  render(pageHead(titles[kind], subs[kind]), form, recentWrap);
   recent();
 }
 
 async function viewShelves() {
   const shelves = await api('/shelves');
-  $view.replaceChildren(h('h1', {}, 'Stock by shelf'),
-    h('div', { class: 'grid-shelves' }, shelves.map((s) => h('a', { class: 'shelf', href: '#/shelf/' + s.location_id },
+  render(pageHead('Shelves', 'Tap a shelf to see what is on it.'),
+    h('div', { class: 'grid-shelves' }, shelves.map((s) => h('a', { class: 'shelf' + (s.units ? '' : ' empty-shelf'), href: '#/shelf/' + s.location_id },
       h('div', { class: 'code' }, s.code),
       h('div', { class: 'muted small' }, `${s.part_count} part${s.part_count === 1 ? '' : 's'}, ${s.units} unit${s.units === 1 ? '' : 's'}`)))));
 }
 
 async function viewShelf(id) {
   const s = await api('/shelves/' + id);
-  $view.replaceChildren(h('h1', {}, `Shelf ${s.code}`),
-    h('p', {}, h('a', { href: '#/shelves' }, '← All shelves')),
+  render(h('a', { class: 'back', href: '#/shelves' }, icon('back'), 'All shelves'),
+    pageHead(`Shelf ${s.code}`, `${s.parts.length} part${s.parts.length === 1 ? '' : 's'}`),
     s.parts.length ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Name'), h('th', { class: 'num' }, 'Price'), h('th', { class: 'num' }, 'Qty'))),
       h('tbody', {}, s.parts.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/part/' + p.part_id; } },
-        h('td', {}, h('strong', {}, p.part_code)), h('td', {}, p.name),
+        h('td', {}, h('span', { class: 'code' }, p.part_code)), h('td', {}, p.name),
         h('td', { class: 'num' }, fmtMoney(p.sell_price)), h('td', { class: 'num' }, p.qty))))))
       : h('div', { class: 'card empty' }, 'Nothing on this shelf.'));
 }
@@ -423,8 +525,8 @@ async function viewShelf(id) {
 async function viewCounts() {
   const counts = await api('/counts');
   const note = h('input', { name: 'note', placeholder: 'e.g. Opening count, or Aisle A recount' });
-  $view.replaceChildren(
-    h('h1', {}, 'Stock counts'),
+  render(
+    pageHead('Stock counts', 'Use a count for the opening stock and for recounts.'),
     h('div', { class: 'card' },
       h('p', { style: 'margin-top:0' }, 'Start a count, go shelf by shelf entering what you find, then post it. Posting sets stock on each counted part and shelf to the number you entered. Parts and shelves you did not count are left alone.'),
       h('form', { class: 'row', onsubmit: async (e) => {
@@ -457,7 +559,7 @@ async function viewCount(id) {
         h('th', { class: 'num' }, 'Counted'), open ? h('th', { class: 'num' }, 'System now') : null, open ? h('th', { class: 'num' }, 'Change') : null, open ? h('th', {}) : null)),
       h('tbody', {}, lines.map((l) => h('tr', {},
         h('td', {}, l.location),
-        h('td', {}, h('strong', {}, l.part_code), ' ', l.part_name),
+        h('td', {}, h('span', { class: 'code' }, l.part_code), ' ', l.part_name),
         h('td', { class: 'num' }, l.counted_qty),
         open ? h('td', { class: 'num' }, l.system_qty) : null,
         open ? h('td', { class: 'num ' + (l.difference > 0 ? 'pos' : l.difference < 0 ? 'neg' : '') }, l.difference > 0 ? '+' + l.difference : l.difference) : null,
@@ -502,10 +604,10 @@ async function viewCount(id) {
     return b;
   }
 
-  $view.replaceChildren(
-    h('h1', {}, `Count #${c.count_id}${c.note ? ': ' + c.note : ''}`),
-    h('p', {}, h('a', { href: '#/counts' }, '← All counts'), ' · Started ', fmtDate(c.started_at),
-      c.posted_at ? ` · Posted ${fmtDate(c.posted_at)}` : ''),
+  render(
+    h('a', { class: 'back', href: '#/counts' }, icon('back'), 'All counts'),
+    pageHead(`Count #${c.count_id}${c.note ? ': ' + c.note : ''}`,
+      `Started ${fmtDate(c.started_at)}` + (c.posted_at ? ` · Posted ${fmtDate(c.posted_at)}` : ' · Open')),
     entry,
     summary,
     linesWrap,
@@ -525,7 +627,7 @@ async function viewCount(id) {
 
 async function viewHistory() {
   const moves = await api('/movements?limit=200');
-  $view.replaceChildren(h('h1', {}, 'Stock history'), h('p', { class: 'muted small' }, 'Last 200 movements, newest first.'), movementsTable(moves));
+  render(pageHead('History', 'Last 200 stock movements, newest first.'), movementsTable(moves));
 }
 
 // ---------- router ----------
@@ -552,10 +654,10 @@ async function route() {
       case 'counts': return await viewCounts();
       case 'count': return await viewCount(parts[1]);
       case 'history': return await viewHistory();
-      default: $view.replaceChildren(h('div', { class: 'card empty' }, 'Page not found.'));
+      default: render(h('div', { class: 'card empty' }, 'Page not found.'));
     }
   } catch (err) {
-    $view.replaceChildren(h('div', { class: 'card empty' }, 'Could not load: ' + err.message));
+    render(h('div', { class: 'card empty' }, 'Could not load: ' + err.message));
   }
 }
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });

@@ -7,7 +7,7 @@ const zlib = require('node:zlib');
 const { createPool } = require('./db');
 
 // Load order for restore. stock_levels is left out: it is rebuilt from stock_movements.
-const TABLES = ['makes', 'models', 'categories', 'suppliers', 'locations', 'parts', 'part_fitments',
+const TABLES = ['makes', 'models', 'categories', 'suppliers', 'locations', 'part_types', 'parts', 'part_fitments',
   'part_suppliers', 'stock_counts', 'stock_count_lines', 'stock_movements'];
 const KEEP = 30;
 

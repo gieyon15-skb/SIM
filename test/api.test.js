@@ -66,7 +66,7 @@ test('search by make with optional model and year', async () => {
   await call('POST', '/parts', { part_code: 'OF-1', name: 'Oil filter',
     fitments: [{ make: 'Honda' }, { make: 'toyota', model: 'Yaris', year_from: 2015 }] });
   const meta = (await call('GET', '/meta')).body;
-  assert.equal(meta.makes.length, 2, 'make names are matched without case');
+  assert.equal(meta.makes.filter((m) => /toyota/i.test(m.name)).length, 1, 'make names are matched without case');
   const toyota = meta.makes.find((m) => m.name === 'Toyota').make_id;
   const corolla = meta.models.find((m) => m.name === 'Corolla').model_id;
   const codes = async (q) => (await call('GET', '/parts' + q)).body.map((p) => p.part_code);
@@ -110,6 +110,38 @@ test('two PCs taking the last unit at once: only one succeeds', async () => {
   assert.equal(results.filter((r) => r.status === 201).length, 1);
   assert.equal(results.filter((r) => r.status === 409).length, 7);
   assert.equal((await call('GET', `/parts/${p.part_id}`)).body.qty, 0);
+});
+
+test('preset makes and part names, auto part codes, manufacturer code', async () => {
+  const meta = (await call('GET', '/meta')).body;
+  assert.equal(meta.makes.find((m) => m.name === 'Toyota').code, 'T');
+  assert.ok(meta.part_types.find((t) => t.name === 'Air filter' && t.code === 'AF'));
+
+  assert.equal((await call('GET', '/parts/next-code?name=Air%20filter&make=Toyota')).body.code, 'AF-T-1');
+  const a = (await call('POST', '/parts', { name: 'air filter', mfr_code: '17801-0T020',
+    fitments: [{ make: 'Toyota', model: 'Corolla', year_from: 2014, year_to: 2019 }] })).body;
+  assert.equal(a.part_code, 'AF-T-1');
+  assert.equal(a.name, 'Air filter', 'name follows the preset spelling');
+  const b = (await call('POST', '/parts', { name: 'Air filter', fitments: [{ make: 'toyota', model: 'Hilux' }] })).body;
+  assert.equal(b.part_code, 'AF-T-2');
+  assert.equal((await call('POST', '/parts', { name: 'Air filter' })).body.part_code, 'AF-U-1', 'no make = U');
+
+  // A new name and a new make get their own codes.
+  const c = (await call('POST', '/parts', { name: 'Door handle', fitments: [{ make: 'Tesla' }] })).body;
+  assert.equal(c.part_code, 'DH-TE-1');
+  const meta2 = (await call('GET', '/meta')).body;
+  assert.ok(meta2.part_types.find((t) => t.name === 'Door handle'));
+
+  // Parallel saves never get the same number.
+  const many = await Promise.all(Array.from({ length: 5 }, () =>
+    call('POST', '/parts', { name: 'Oil filter', fitments: [{ make: 'Nissan' }] })));
+  assert.deepEqual(many.map((r) => r.body.part_code).sort(), ['OF-N-1', 'OF-N-2', 'OF-N-3', 'OF-N-4', 'OF-N-5']);
+
+  // Search finds the manufacturer's number.
+  assert.deepEqual((await call('GET', '/parts?q=0T020')).body.map((p) => p.part_code), ['AF-T-1']);
+  // Editing keeps the code.
+  const e = (await call('PUT', `/parts/${a.part_id}`, { ...a, part_code: a.part_code, notes: 'paper' })).body;
+  assert.equal(e.part_code, 'AF-T-1');
 });
 
 test('backup and restore round trip', async () => {
