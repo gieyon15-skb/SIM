@@ -89,9 +89,12 @@ function fitText(f) {
   }
   return s;
 }
-function shelfPills(shelves) {
-  if (!shelves || !shelves.length) return h('span', { class: 'pill zero' }, 'none');
-  return shelves.map((s) => h('span', { class: 'pill' }, `${s.location}: ${s.qty}`));
+// One shelf: just its code. Several shelves: code with the count there, e.g. "A3 (2 pcs)".
+function shelfPills(shelves, { alwaysCount = false } = {}) {
+  if (!shelves || !shelves.length) return h('span', { class: 'muted' }, 'not on a shelf');
+  const counts = alwaysCount || shelves.length > 1;
+  return shelves.map((s) => h('span', { class: 'pill blue', title: `${s.qty} on shelf ${s.location}` },
+    counts ? `${s.location} (${s.qty} pc${s.qty === 1 ? '' : 's'})` : s.location));
 }
 function qtyPill(part) {
   const cls = part.qty === 0 ? 'pill zero' : (part.reorder_level > 0 && part.qty <= part.reorder_level ? 'pill low' : 'pill');
@@ -135,7 +138,7 @@ function partPicker({ onPick, initialId, autofocus = true, label = 'Part' }) {
     picked = p;
     input.value = `${p.part_code} - ${p.name}`;
     results = []; render();
-    shown.replaceChildren(h('span', {}, 'In stock: '), shelfPills(p.shelves));
+    shown.replaceChildren(h('span', {}, 'On shelf: '), shelfPills(p.shelves, { alwaysCount: true }));
     shown.className = 'picked';
     onPick && onPick(p);
   }
@@ -174,7 +177,7 @@ function partsTable(parts, { emptyText = 'No parts found.' } = {}) {
   return h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {},
       h('th', {}, 'Code'), h('th', {}, 'Name'), h('th', { class: 'hide-sm' }, 'Fits'),
-      h('th', { class: 'num hide-sm' }, 'Price'), h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Shelves'))),
+      h('th', { class: 'num hide-sm' }, 'Price'), h('th', { class: 'num' }, 'Qty'), h('th', {}, 'Shelf'))),
     h('tbody', {}, parts.map((p) => h('tr', { class: 'click', onclick: () => { location.hash = '#/part/' + p.part_id; } },
       h('td', {}, h('span', { class: 'code' }, p.part_code), p.mfr_code ? h('div', { class: 'muted small' }, p.mfr_code) : null),
       h('td', {}, p.name, !p.active ? h('span', { class: 'pill zero', style: 'margin-left:6px' }, 'retired') : null,
@@ -303,7 +306,7 @@ async function viewPart(id) {
     h('div', { class: 'card' },
       h('div', { class: 'facts' },
         h('div', {}, h('div', { class: 'label muted small' }, 'In stock'), h('div', { class: 'qty-big' }, p.qty)),
-        fact('By shelf', shelfPills(p.shelves)),
+        fact('On shelf', shelfPills(p.shelves, { alwaysCount: true })),
         fact('Sell price (tax incl.)', fmtMoney(p.sell_price) || '-'),
         fact('Cost', fmtMoney(p.cost_price) || '-'),
         fact('Reorder at', p.reorder_level || '-')),
