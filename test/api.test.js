@@ -78,6 +78,13 @@ test('search by make with optional model and year', async () => {
   assert.deepEqual(await codes('?in_stock=1'), ['BP-1']);
   assert.deepEqual(await codes('?low=1'), ['BP-1']);
   assert.equal((await call('GET', '/parts?year=2010')).status, 400);
+  // Model on its own, and words that name the vehicle.
+  assert.deepEqual(await codes(`?model_id=${corolla}`), ['BP-1']);
+  assert.deepEqual(await codes(`?model_id=${corolla}&year=2010`), ['BP-1']);
+  assert.deepEqual(await codes(`?model_id=${corolla}&year=2020`), []);
+  assert.deepEqual(await codes('?q=corolla'), ['BP-1']);
+  assert.deepEqual(await codes('?q=yaris%20filter'), ['OF-1']);
+  assert.deepEqual(await codes('?q=honda'), ['OF-1']);
 });
 
 test('count session sets stock to what was counted', async () => {

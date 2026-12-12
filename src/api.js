@@ -174,22 +174,33 @@ function buildApi(pool) {
   // Search: q (code or name), make_id, optional model_id and year, low=1 for reorder list.
   r.get('/parts', async (req, res) => {
     const q = str(req.query.q);
-    const makeId = int(req.query.make_id, 'make_id');
+    let makeId = int(req.query.make_id, 'make_id');
     const modelId = int(req.query.model_id, 'model_id');
     const year = int(req.query.year, 'year', { min: 1950, max: 2100 });
     const inStock = req.query.in_stock === '1';
     const low = req.query.low === '1';
     const includeInactive = req.query.include_inactive === '1';
     const limit = int(req.query.limit, 'limit', { min: 1, max: 1000 }) || 200;
-    if ((modelId || year) && !makeId) throw bad('Pick a make before filtering by model or year');
+    // A model on its own is enough: its make comes with it.
+    if (modelId && !makeId) {
+      const m = await pool.query('SELECT make_id FROM models WHERE model_id = $1', [modelId]);
+      if (!m.rows[0]) throw bad('Unknown model');
+      makeId = m.rows[0].make_id;
+    }
+    if (year && !makeId) throw bad('Pick a make or model before filtering by year');
 
     const params = [];
     const p = (v) => { params.push(v); return `$${params.length}`; };
     const where = [];
     if (!includeInactive) where.push('p.active');
     if (q) {
-      const pat = p(likePattern(q));
-      where.push(`(p.part_code ILIKE ${pat} OR p.mfr_code ILIKE ${pat} OR p.name ILIKE ${pat} OR p.notes ILIKE ${pat})`);
+      // Every word must match the part itself or a vehicle it fits, so "hilux shock" works.
+      for (const word of q.split(/\s+/).filter(Boolean).slice(0, 8)) {
+        const pat = p(likePattern(word));
+        where.push(`(p.part_code ILIKE ${pat} OR p.mfr_code ILIKE ${pat} OR p.name ILIKE ${pat} OR p.notes ILIKE ${pat}
+          OR EXISTS (SELECT 1 FROM part_fitments f JOIN makes mk USING (make_id) LEFT JOIN models md USING (model_id)
+                     WHERE f.part_id = p.part_id AND (mk.name ILIKE ${pat} OR md.name ILIKE ${pat})))`);
+      }
     }
     if (makeId) {
       const conds = [`f.make_id = ${p(makeId)}`];

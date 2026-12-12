@@ -95,8 +95,8 @@ function fitText(f) {
 function shelfPills(shelves, { alwaysCount = false } = {}) {
   if (!shelves || !shelves.length) return h('span', { class: 'muted' }, 'not on a shelf');
   const counts = alwaysCount || shelves.length > 1;
-  return shelves.map((s) => h('span', { class: 'pill blue', title: `${s.qty} on shelf ${s.location}` },
-    counts ? `${s.location} (${s.qty} pc${s.qty === 1 ? '' : 's'})` : s.location));
+  return h('span', {}, shelves.map((s) => h('span', { class: 'pill blue', title: `${s.qty} on shelf ${s.location}` },
+    counts ? `${s.location} (${s.qty} pc${s.qty === 1 ? '' : 's'})` : s.location)));
 }
 function qtyPill(part) {
   const cls = part.qty === 0 ? 'pill zero' : (part.reorder_level > 0 && part.qty <= part.reorder_level ? 'pill low' : 'pill');
@@ -211,14 +211,18 @@ async function viewSearch() {
   const makeSel = h('select', { name: 'make_id' }, h('option', { value: '' }, 'Any make'),
     META.makes.map((m) => h('option', { value: m.make_id, selected: String(m.make_id) === searchState.make_id }, m.name)));
   const modelSel = h('select', { name: 'model_id' });
+  // With a make picked: its models. Without: every model, labelled with its make.
+  const makeName = (id) => (META.makes.find((m) => m.make_id === id) || {}).name || '';
   function fillModels() {
-    const models = META.models.filter((m) => String(m.make_id) === makeSel.value);
-    modelSel.replaceChildren(h('option', { value: '' }, makeSel.value ? 'Any model' : 'Pick a make first'),
-      models.map((m) => h('option', { value: m.model_id, selected: String(m.model_id) === searchState.model_id }, m.name)));
-    modelSel.disabled = !makeSel.value;
+    const models = makeSel.value
+      ? META.models.filter((m) => String(m.make_id) === makeSel.value)
+      : [...META.models].sort((a, b) => a.name.localeCompare(b.name));
+    modelSel.replaceChildren(h('option', { value: '' }, 'Any model'),
+      ...models.map((m) => h('option', { value: m.model_id, selected: String(m.model_id) === searchState.model_id },
+        makeSel.value ? m.name : `${m.name} (${makeName(m.make_id)})`)));
   }
   fillModels();
-  const qInput = h('input', { type: 'search', name: 'q', value: searchState.q, placeholder: 'Part code, name or manufacturer code', autofocus: true });
+  const qInput = h('input', { type: 'search', name: 'q', value: searchState.q, placeholder: 'Part code, name, maker code or car, e.g. hilux shock', autofocus: true });
   const yearInput = h('input', { type: 'number', name: 'year', min: 1950, max: 2100, value: searchState.year, placeholder: 'e.g. 2012' });
   const inStock = h('input', { type: 'checkbox', name: 'in_stock', checked: searchState.in_stock });
   const retired = h('input', { type: 'checkbox', name: 'retired', checked: searchState.retired });
@@ -227,11 +231,11 @@ async function viewSearch() {
   async function run() {
     searchState.q = qInput.value.trim();
     searchState.make_id = makeSel.value;
-    searchState.model_id = makeSel.value ? modelSel.value : '';
-    searchState.year = makeSel.value ? yearInput.value : '';
+    searchState.model_id = modelSel.value;
+    searchState.year = (makeSel.value || modelSel.value) ? yearInput.value : '';
     searchState.in_stock = inStock.checked;
     searchState.retired = retired.checked;
-    yearInput.disabled = !makeSel.value;
+    yearInput.disabled = !(makeSel.value || modelSel.value);
     try {
       const { retired: showRetired, ...filters } = searchState;
       const parts = await api('/parts' + qs({ ...filters, in_stock: filters.in_stock ? 1 : '', include_inactive: showRetired ? 1 : '' }));
@@ -244,7 +248,12 @@ async function viewSearch() {
   qInput.addEventListener('input', later);
   yearInput.addEventListener('input', later);
   makeSel.addEventListener('change', () => { searchState.model_id = ''; fillModels(); run(); });
-  modelSel.addEventListener('change', run);
+  modelSel.addEventListener('change', () => {
+    // Picking a model on its own also sets its make.
+    const m = META.models.find((x) => String(x.model_id) === modelSel.value);
+    if (m && !makeSel.value) { makeSel.value = String(m.make_id); searchState.model_id = modelSel.value; fillModels(); }
+    run();
+  });
   inStock.addEventListener('change', run);
   retired.addEventListener('change', run);
 
