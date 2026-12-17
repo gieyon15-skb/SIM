@@ -2,6 +2,7 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const { tx } = require('./db');
+const digest = require('./digest');
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -596,6 +597,40 @@ function buildApi(pool) {
       await lockOpenCount(db, id);
       await db.query('DELETE FROM stock_counts WHERE count_id = $1', [id]);
     });
+    res.json({ ok: true });
+  });
+
+  // ---------- daily email settings ----------
+  r.get('/settings/email', async (_req, res) => {
+    res.json(digest.publicSettings(await digest.getSettings(pool)));
+  });
+
+  r.put('/settings/email', async (req, res) => {
+    const b = req.body || {};
+    const time = str(b.email_time) || '07:00';
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw bad('Time must look like 07:00');
+    const port = int(b.smtp_port, 'Port', { min: 1, max: 65535 }) || 465;
+    const to = str(b.email_to) || '';
+    if (to && !to.split(/[,;\s]+/).filter(Boolean).every((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a))) {
+      throw bad('One of the email addresses does not look right');
+    }
+    const values = {
+      email_enabled: b.email_enabled ? 'true' : 'false', email_to: to, email_time: time,
+      smtp_host: str(b.smtp_host) || 'smtp.gmail.com', smtp_port: String(port), smtp_user: str(b.smtp_user) || '',
+    };
+    if (str(b.smtp_pass)) values.smtp_pass = str(b.smtp_pass); // blank = keep the saved one
+    await digest.saveSettings(pool, values);
+    res.json(digest.publicSettings(await digest.getSettings(pool)));
+  });
+
+  r.post('/settings/email/test', async (_req, res) => {
+    try {
+      await digest.sendDigest(pool);
+    } catch (err) {
+      const hint = /Invalid login|535|Username and Password/i.test(err.message)
+        ? ' Gmail refused the sign-in: use an App Password, not your normal password.' : '';
+      throw new HttpError(400, 'Could not send: ' + err.message + hint);
+    }
     res.json({ ok: true });
   });
 

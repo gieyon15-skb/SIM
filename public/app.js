@@ -32,6 +32,7 @@ const ICONS = {
   check: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   move: '<path d="M7 7h13m0 0-4-4m4 4-4 4M17 17H4m0 0 4-4m-4 4 4 4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
@@ -652,12 +653,55 @@ async function viewHistory() {
   render(pageHead('History', 'Last 200 stock movements, newest first.'), movementsTable(moves));
 }
 
+
+async function viewSettings() {
+  const s = await api('/settings/email');
+  const f = (name, attrs = {}) => h('input', { name, value: s[name] || '', autocomplete: 'off', ...attrs });
+  const enabled = h('input', { type: 'checkbox', name: 'email_enabled', checked: s.email_enabled === 'true' });
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const d = formData(form);
+    try {
+      await api('/settings/email', { method: 'PUT', body: { ...d, email_enabled: enabled.checked } });
+      toast(enabled.checked ? `Saved. The email goes out every day at ${d.email_time}.` : 'Saved. Daily email is off.');
+      viewSettings();
+    } catch (err) { toast(err.message, 'err'); }
+  } },
+  h('div', { class: 'card' },
+    h('div', { class: 'section-title' }, 'What and when'),
+    h('label', { class: 'check', style: 'margin-bottom:14px' }, enabled, 'Send the daily email'),
+    h('div', { class: 'row' },
+      h('label', { style: 'flex: 2 1 280px' }, 'Send to ', h('span', { class: 'hint' }, '(several? separate with commas)'), f('email_to', { placeholder: 'you@example.com' })),
+      h('label', { style: 'flex: 0 1 150px' }, 'Time', f('email_time', { type: 'time', value: s.email_time || '07:00' })))),
+  h('div', { class: 'card' },
+    h('div', { class: 'section-title' }, 'Sending account'),
+    h('p', { class: 'muted small', style: 'margin-top:-4px' }, 'The Gmail account the email is sent from. It needs a Gmail App Password (16 letters), not your normal password.'),
+    h('div', { class: 'row' },
+      h('label', {}, 'Gmail address', f('smtp_user', { placeholder: 'shop@gmail.com' })),
+      h('label', {}, 'App Password ', h('span', { class: 'hint' }, s.smtp_pass_set ? '(saved; leave blank to keep)' : ''),
+        h('input', { name: 'smtp_pass', type: 'password', autocomplete: 'new-password', placeholder: s.smtp_pass_set ? '••••••••••••••••' : 'xxxx xxxx xxxx xxxx' }))),
+    h('details', { style: 'margin-top:12px' }, h('summary', { class: 'muted small', style: 'cursor:pointer' }, 'Not Gmail? Change the mail server'),
+      h('div', { class: 'row', style: 'margin-top:8px' },
+        h('label', {}, 'Mail server', f('smtp_host')),
+        h('label', { style: 'flex: 0 1 120px' }, 'Port', f('smtp_port', { type: 'number' }))))),
+  h('div', { class: 'actions' },
+    h('button', { type: 'submit' }, 'Save'),
+    h('button', { type: 'button', class: 'secondary', onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = 'Sending...';
+      try { await api('/settings/email/test', { method: 'POST' }); toast('Test email sent. Check the inbox (and spam).'); }
+      catch (err) { toast(err.message, 'err'); }
+      b.disabled = false; b.textContent = 'Send a test now';
+    } }, 'Send a test now')),
+  h('p', { class: 'muted small' }, 'Save first, then send a test. The email lists parts to reorder and everything that moved in the last 24 hours. It is sent by the main PC, so that PC must be on.'));
+  render(pageHead('Daily email', 'A short stock report in your inbox every morning.'), form);
+}
+
 // ---------- router ----------
 async function route() {
   const [path, query] = location.hash.slice(1).split('?');
   const params = new URLSearchParams(query || '');
   const parts = (path || '/').split('/').filter(Boolean);
-  const nav = { '': 'search', in: 'in', out: 'out', shelves: 'shelves', shelf: 'shelves', counts: 'counts', count: 'counts', history: 'history' }[parts[0] || ''];
+  const nav = { settings: 'settings', '': 'search', in: 'in', out: 'out', shelves: 'shelves', shelf: 'shelves', counts: 'counts', count: 'counts', history: 'history' }[parts[0] || ''];
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active',
     a.dataset.nav === nav || (parts[0] === 'part' && parts[1] === 'new' && a.dataset.nav === 'new')));
   try {
@@ -676,6 +720,7 @@ async function route() {
       case 'counts': return await viewCounts();
       case 'count': return await viewCount(parts[1]);
       case 'history': return await viewHistory();
+      case 'settings': return await viewSettings();
       default: render(h('div', { class: 'card empty' }, 'Page not found.'));
     }
   } catch (err) {

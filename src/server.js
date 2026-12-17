@@ -6,6 +6,7 @@ const config = require('./config');
 const { createPool } = require('./db');
 const { migrate } = require('./migrate');
 const { buildApp } = require('./app');
+const { startScheduler } = require('./digest');
 
 // --log <file>: append all output to a file (used when Windows starts the app in the background).
 const logIdx = process.argv.indexOf('--log');
@@ -36,6 +37,7 @@ async function main() {
     }
   }
 
+  startScheduler(pool);
   const app = buildApp(pool);
   const server = app.listen(config.port, config.host, () => {
     console.log(`Parts inventory is running on port ${config.port}.`);

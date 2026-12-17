@@ -198,3 +198,49 @@ test('backup and restore round trip', async () => {
     await pool.query('DROP DATABASE sim_restore_test');
   }
 });
+
+test('daily email settings, password hidden, digest sent over SMTP', async () => {
+  const net = require('node:net');
+  // Tiny fake SMTP server that records the message.
+  let received = '';
+  const smtp = net.createServer((sock) => {
+    let inData = false;
+    sock.write('220 test\r\n');
+    sock.on('data', (buf) => {
+      for (const line of buf.toString().split('\r\n')) {
+        if (inData) { received += line + '\n'; if (line === '.') { inData = false; sock.write('250 ok\r\n'); } continue; }
+        if (!line) continue;
+        if (/^EHLO/i.test(line)) sock.write('250-test\r\n250 AUTH PLAIN LOGIN\r\n');
+        else if (/^AUTH/i.test(line)) sock.write('235 ok\r\n');
+        else if (/^DATA/i.test(line)) { inData = true; sock.write('354 go\r\n'); }
+        else if (/^QUIT/i.test(line)) { sock.write('221 bye\r\n'); sock.end(); }
+        else sock.write('250 ok\r\n');
+      }
+    });
+  });
+  await new Promise((r) => smtp.listen(0, '127.0.0.1', r));
+  try {
+    assert.equal((await call('PUT', '/settings/email', { email_to: 'not an email' })).status, 400);
+    const saved = await call('PUT', '/settings/email', { email_enabled: true, email_to: 'boss@example.com', email_time: '07:30',
+      smtp_host: '127.0.0.1', smtp_port: smtp.address().port, smtp_user: 'shop@example.com', smtp_pass: 'abcd efgh ijkl mnop' });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.smtp_pass, '', 'password never sent back');
+    assert.equal(saved.body.smtp_pass_set, true);
+    // Saving again with a blank password keeps it.
+    await call('PUT', '/settings/email', { ...saved.body, smtp_pass: '' });
+    assert.equal((await call('GET', '/settings/email')).body.smtp_pass_set, true);
+
+    const sent = await call('POST', '/settings/email/test');
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    assert.match(received, /Subject: Autos ETC stock: \d+ to reorder, \d+ moved/);
+    assert.match(received, /boss@example\.com/);
+  } finally {
+    smtp.close();
+  }
+  const { backup } = require('../src/backup');
+  const os = require('node:os');
+  const zlib = require('node:zlib');
+  const file = await backup(pool, require('node:fs').mkdtempSync(require('node:path').join(os.tmpdir(), 'simbk-')));
+  const keys = JSON.parse(zlib.gunzipSync(require('node:fs').readFileSync(file))).tables.app_settings.map((r) => r.key);
+  assert.ok(keys.includes('email_to') && !keys.includes('smtp_pass'), 'password kept out of backups');
+});

@@ -13,6 +13,7 @@ What it does in this first version:
 - **Count sessions**: walk the shelves entering what you find, then post. Use this for the opening stock and for recounts.
 - **Parts to reorder** on the home screen when a part is at or below its reorder level.
 - **History** of every stock movement.
+- **Daily email** with parts to reorder and the day's stock movements (optional).
 
 Stock can never go below zero, even when two PCs take the last one at the same moment. Stock is never edited directly: every change is a movement that stays in the history, and a count posts the difference.
 
@@ -59,6 +60,18 @@ To restore a backup into a fresh install (before anything has been entered), ope
 ## Updating
 
 Double-click **`C:\SIM\Update.bat`** and say yes to the Administrator prompt. It stops the app, takes a backup, downloads the new version, and starts the app again. Database changes are applied automatically when the app starts, and your data stays. If the update fails, the app is started again on the version it had.
+
+---
+
+## Daily email
+
+The app can email a short stock report every day: parts to reorder and everything that moved in the last 24 hours. It is sent by the PC running the app.
+
+1. On the Gmail account that will send it, turn on 2-Step Verification, then create an App Password at https://myaccount.google.com/apppasswords (name it "Autos ETC"). Copy the 16 letters.
+2. In the app open **Daily email**. Enter who it goes to, the time, the Gmail address and the App Password. Tick **Send the daily email** and **Save**.
+3. Press **Send a test now** and check the inbox (and spam).
+
+The password is stored only in this PC's database, never in the code or in backups.
 
 ---
 

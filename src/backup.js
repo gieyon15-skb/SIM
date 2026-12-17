@@ -8,7 +8,7 @@ const { createPool } = require('./db');
 
 // Load order for restore. stock_levels is left out: it is rebuilt from stock_movements.
 const TABLES = ['makes', 'models', 'categories', 'suppliers', 'locations', 'part_types', 'parts', 'part_fitments',
-  'part_suppliers', 'stock_counts', 'stock_count_lines', 'stock_movements'];
+  'part_suppliers', 'stock_counts', 'stock_count_lines', 'stock_movements', 'app_settings'];
 const KEEP = 30;
 
 async function backup(pool, dir) {
@@ -17,7 +17,11 @@ async function backup(pool, dir) {
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'); // one consistent snapshot
     data.migrations = (await client.query('SELECT name FROM schema_migrations ORDER BY name')).rows.map((r) => r.name);
-    for (const t of TABLES) data.tables[t] = (await client.query(`SELECT * FROM ${t} ORDER BY 1`)).rows;
+    for (const t of TABLES) {
+      // The email password stays out of backup files, which may be copied off the PC.
+      const where = t === 'app_settings' ? " WHERE key <> 'smtp_pass'" : '';
+      data.tables[t] = (await client.query(`SELECT * FROM ${t}${where} ORDER BY 1`)).rows;
+    }
     await client.query('COMMIT');
   } finally {
     client.release();
