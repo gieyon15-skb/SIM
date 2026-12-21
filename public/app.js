@@ -208,7 +208,6 @@ const searchState = { q: '', make_id: '', model_id: '', year: '', in_stock: fals
 
 async function viewSearch() {
   const results = h('div', {}, h('div', { class: 'empty' }, 'Loading...'));
-  const reorder = h('div');
   const makeSel = h('select', { name: 'make_id' }, h('option', { value: '' }, 'Any make'),
     META.makes.map((m) => h('option', { value: m.make_id, selected: String(m.make_id) === searchState.make_id }, m.name)));
   const modelSel = h('select', { name: 'model_id' });
@@ -270,7 +269,6 @@ async function viewSearch() {
       h('div', { style: 'flex: 0 0 auto; display:flex; flex-direction:column; gap:4px' },
         h('label', { class: 'check' }, inStock, 'In stock only'),
         h('label', { class: 'check' }, retired, 'Show retired')))),
-    reorder,
     results);
   run();
 
@@ -280,18 +278,11 @@ async function viewSearch() {
     stats.replaceChildren(
       tile('Parts', st.parts),
       tile('Units in stock', st.units),
-      tile('To reorder', st.to_reorder, { cls: st.to_reorder ? 'warn' : '' }),
+      tile('Moved today', st.moved_today, { href: '#/history' }),
       tile('Shelves in use', `${st.shelves_used} / ${META.locations.length}`, { href: '#/shelves' }));
   }).catch(() => {});
 
-  // Parts at or below their reorder level.
-  api('/parts?low=1').then((low) => {
-    if (!low.length) return;
-    reorder.replaceChildren(h('div', { class: 'card' },
-      h('div', { class: 'section-title' }, `Parts to reorder (${low.length})`),
-      h('div', { class: 'reorder-list' }, low.map((p) => h('a', { href: '#/part/' + p.part_id, class: 'pill low' },
-        `${p.part_code} · ${p.name}: ${p.qty} left (reorder at ${p.reorder_level})`)))));
-  }).catch(() => {});
+
 }
 
 async function viewPart(id) {

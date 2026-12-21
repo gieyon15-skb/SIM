@@ -150,6 +150,7 @@ function buildApi(pool) {
              (SELECT COALESCE(sum(qty), 0) FROM stock_levels)::int AS units,
              (SELECT count(*) FROM part_totals WHERE reorder_level > 0 AND qty <= reorder_level)::int AS to_reorder,
              (SELECT count(DISTINCT location_id) FROM stock_levels WHERE qty > 0)::int AS shelves_used,
+             (SELECT count(*) FROM stock_movements WHERE occurred_at >= date_trunc('day', now()))::int AS moved_today,
              (SELECT count(*) FROM stock_counts WHERE posted_at IS NULL)::int AS open_counts`);
     res.json(rows[0]);
   });
